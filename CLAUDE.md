@@ -95,7 +95,7 @@ and a text's duplicate rows heal to one when it is next saved. Each change logs 
 duplicates, and choosing which mapping wins is a human's call.
 
 **`entity_type` values** (use these exact strings — they map to human labels in `activity.js`):
-`member`, `alias`, `user`, `prospect`, `ally`, `agreement_type`, `train_log`, `eligibility_rule`, `oc_category`, `oc_responsibility`, `oc_assignee`, `award_type`, `awards`, `file`, `file_tag`, `schedule`, `storm_assignments`, `storm_config`, `storm_group`, `invite`, `password_reset_link`, `vs_points`, `power_records`, `permissions`, `settings`, `credentials`, `accountability_strike`, `strike_type`, `participation_board`, `participation_exception`, `storm_attendance`, `poll_template`, `poll_instance`, `lastrank_sync`, `lastrank_review`, `season_reward_tier`, `rank_preview`, `update`, `vs_week_minimum`, `donations`, `donation_week_minimum`
+`member`, `alias`, `user`, `prospect`, `ally`, `agreement_type`, `train_log`, `eligibility_rule`, `oc_category`, `oc_responsibility`, `oc_assignee`, `award_type`, `awards`, `file`, `file_tag`, `schedule`, `storm_assignments`, `storm_config`, `storm_group`, `invite`, `password_reset_link`, `vs_points`, `power_records`, `permissions`, `settings`, `credentials`, `accountability_strike`, `strike_type`, `participation_board`, `participation_exception`, `storm_attendance`, `poll_template`, `poll_instance`, `lastrank_sync`, `lastrank_review`, `season_reward_tier`, `rank_preview`, `update`, `vs_week_minimum`, `donations`, `donation_week_minimum`, `schedule_translation`
 
 When adding a new entity type, also add it to the `ENTITY_LABELS` (and `ENTITY_LABELS_PLURAL` if applicable) maps in `static/activity.js`.
 
@@ -1137,6 +1137,50 @@ the live database.
   purge for rows pushed before 078. Deleting a season *event* clears the stamps but
   keeps the calendar rows: changing the plan is not retracting what is already
   scheduled.
+
+### Schedule pictures in other languages: one store, English as the fallback
+
+The Week Image and Day Card can be drawn in the alliance's extra languages
+(`schedule_image_languages`, migration 092). Every string the two canvas renderers draw
+goes through an **image context** (`imageContext` / `prepareImageContext`, `schedule.js`).
+For English it returns exactly the English, so English pictures are unchanged: keep it
+that way, and pixel-compare a week before and after any renderer change. For any other
+language it looks the string up in `schedule_translations` and **falls back to the
+English, never to a blank**, recording the fallback for the preview's "Shown in English"
+line.
+
+- **One table, four kinds**, keyed `(lang, kind, ref)`: `label` (a key of
+  `scheduleImageLabels`, `schedule_translations.go`), `event_type` / `server_event` (the
+  row id), and `note` (one event's notes, an officer's override of the machine
+  translation). **The server writes `source_text`**, the English a value was translated
+  from, on every save. A renamed type shows "English changed" in the editor, and a note
+  override applies only while it still matches the note. Never let the client supply it.
+- **A label is defined twice, on purpose:** in `scheduleImageLabels` (the server needs the
+  English to stamp `source_text` and to build the CSV) and as the fallback literal at its
+  `X.t(key, English)` call in `schedule.js`. `TestScheduleImageLabelsMatchRenderer`
+  reads `schedule.js` and `global.js` and fails on any drift, including the computed `vs.N`
+  and `colour.N` keys. Adding a drawn string means adding it in both places.
+- **Short codes are never translated** (owner, 2026-12-01). `fitText(full, short)`
+  draws the **English** code when a translated name does not fit. VS-day short forms are
+  words, so they are labels.
+- **Placeholders must match.** `{x}` in a label is filled by the renderer; a value whose
+  placeholder set differs from its English is refused (`checkPlaceholders`), so a
+  translated `Lv.` cannot silently drop `{level}`.
+- **Language codes are canonical** (`canonicalLangTag`): the base subtag, except Chinese,
+  which keeps `zh-CN` / `zh-TW` apart. English and right-to-left languages are refused
+  (`imageLangTag`). The column layout pins names left and times right, and RTL has not
+  been designed.
+- **Game names ship for system types only** (owner, 2026-12-01). Migration 092 seeds the
+  official names of the five system types the game names, sourced from the game, in its
+  15 left-to-right languages, matched on short name **and** English name, so a renamed
+  type gets none. Public text says "sourced from the game" and nothing about how they
+  were obtained. Everything else is typed, imported, or machine-drafted.
+- **Machine drafts go through `POST /api/translate/batch`**, never a loop over
+  `/api/translate`. That endpoint allows 20 calls per user per minute, one string each.
+  The batch endpoint takes up to 128 strings and 5000 characters in total, uses one
+  rate-limit token, runs one budget check on the summed misses, and makes one upstream
+  call. Labels and names are sent with `source: "en"` (too short to detect); notes are
+  sent without, as prose.
 
 ### The announcement selects server-side
 

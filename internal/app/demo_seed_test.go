@@ -205,3 +205,35 @@ func TestDemoDonationsDeriveCoherently(t *testing.T) {
 		t.Errorf("only %d whole weeks", whole)
 	}
 }
+
+// The demo writes its Spanish picture translations from its own package, which cannot
+// import scheduleImageLabels, so the English it records is a literal. It must be the
+// catalogue's, or the demo's Translations tab shows every label as "English changed".
+func TestDemoPictureTranslationsMatchCatalogue(t *testing.T) {
+	setupDemoSeedTestDB(t)
+	rows, err := db.Query(`SELECT ref, source_text, value FROM schedule_translations WHERE lang = 'es' AND kind = 'label'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var ref, src, value string
+		rows.Scan(&ref, &src, &value)
+		n++
+		en, ok := scheduleImageLabelEnglish(ref)
+		if !ok {
+			t.Errorf("demo label %q is not in the catalogue", ref)
+			continue
+		}
+		if src != en {
+			t.Errorf("demo label %q records English %q, catalogue says %q", ref, src, en)
+		}
+		if err := checkPlaceholders(en, value); err != nil {
+			t.Errorf("demo label %q: %v", ref, err)
+		}
+	}
+	if n == 0 {
+		t.Fatal("the demo seeds no Spanish labels")
+	}
+}

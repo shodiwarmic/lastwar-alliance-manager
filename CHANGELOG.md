@@ -9,6 +9,34 @@ needs only a new image, while a **major** changes something outside the image. F
 `./scripts/manage.sh update` takes either kind; before it, a major needed a terminal run of
 `scripts/update.sh`.
 
+## v3.4.0 — 2026-12-02
+
+**Schedule pictures in the alliance's other languages**, and one day picker for the Day Card and
+Announce.
+
+**Minor**: an image pull. Nothing on the host changes and no `.env` needs editing.
+
+- **Pictures in other languages.** The game translates chat and announcement text by itself, but
+  not the words inside a picture. The Schedule page has a new **Translations** tab, where schedule
+  managers list the alliance's extra languages and keep the words the Week Image and Day Card are
+  drawn in. Pick **Picture language** in the preview, or press **Download all languages** for one
+  picture per language; the page warns past four pictures, which is what an in-game announcement
+  holds. The official names of the game's own events (Marshal's Guard, Zombie Siege, Sky Predator,
+  Large Sandworm, Desert Storm), sourced from the game, come built in for 15 languages. The rest
+  can be typed in, drafted by machine with **Fill in missing** and then checked, or exchanged as a
+  CSV that lists what is still untranslated. Anything not translated yet is drawn in English and
+  listed under the preview. Short codes such as MG stay in English. Day Card notes are
+  machine-translated as the picture is drawn, and can be corrected in the preview. Right-to-left
+  languages aren't supported on the pictures yet. English pictures are unchanged.
+- **Machine drafts no longer queue behind the rate limit.** A new batch translation path carries
+  many strings in one request, within the same monthly character budget and per-user limit.
+- **One day picker for Day Card and Announce.** The two look-alike date controls became one. It
+  starts on today and keeps the day you picked while you edit events. Announce now picks from the
+  week on screen.
+- **Development:** refreshing a dev database from production now keeps dev's own OCR service,
+  OCR archive and translation settings, so a key added to dev can't reach production's services
+  or budget.
+
 ## v3.3.1 — 2026-11-08
 
 A bug fix: you can edit an event again after taking it off the main schedule.

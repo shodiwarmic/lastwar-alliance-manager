@@ -340,6 +340,43 @@ func (s *seeder) schedule() {
 			add("TC", contest, d, "19:00", nil, nil, "")
 		}
 	}
+	s.pictureTranslations(meeting, contest)
+}
+
+// pictureTranslations gives the demo one extra picture language, Spanish, so a visitor
+// sees the schedule pictures translated. Our own Spanish, for the app's labels and the
+// demo's two custom types; the system types' names come from migration 092. The VS days
+// are left untranslated on purpose, so the preview's "Shown in English" line has
+// something to show. The English column must equal scheduleImageLabels in the app
+// (TestDemoPictureTranslationsMatchCatalogue checks it).
+func (s *seeder) pictureTranslations(meeting, contest int64) {
+	s.exec(`INSERT INTO schedule_image_languages (lang, position) VALUES ('es', 0)`)
+	// Migration 092's game-name rows carry the migration's own time; pin them to the
+	// anchor like every other demo timestamp, so two seeds are identical.
+	s.exec(`UPDATE schedule_translations SET updated_at = ? WHERE updated_by IS NULL`, s.ts(90))
+	type row struct{ kind, ref, english, value string }
+	rows := []row{
+		{"label", "all_day", "All Day", "Todo el día"},
+		{"label", "no_events", "No events scheduled", "Sin eventos programados"},
+		{"label", "season_day", "S{season} · D{day}", "T{season} · D{day}"},
+		{"label", "level", "Lv.{level}", "Nv.{level}"},
+		{"label", "tf_full", "Task Force {tf}", "Fuerza {tf}"},
+		{"label", "tf_short", "TF {tf}", "F{tf}"},
+		{"label", "time_st", "{time} ST", "{time} ST"},
+		{"label", "group", "{colour} Group", "Grupo {colour}"},
+		{"label", "colour.1", "Blue", "Azul"},
+		{"label", "colour.2", "Green", "Verde"},
+		{"label", "colour.3", "Amber", "Ámbar"},
+		{"label", "starred_none", "no servers known yet", "aún no hay servidores"},
+		{"label", "starred_shiny", "{group} shiny: {servers}", "{group}, misiones brillantes: {servers}"},
+		{"label", "ds_reg", "⚡ DS registration closes Thu 00:00 ST", "⚡ La inscripción a DS cierra el jue 00:00 ST"},
+		{"event_type", fmt.Sprint(meeting), "Officer Meeting", "Reunión de oficiales"},
+		{"event_type", fmt.Sprint(contest), "Truck Contest", "Concurso de camiones"},
+	}
+	for _, r := range rows {
+		s.exec(`INSERT INTO schedule_translations (lang, kind, ref, value, status, source_text, updated_by, updated_at)
+			VALUES ('es', ?, ?, ?, 'confirmed', ?, ?, ?)`, r.kind, r.ref, r.value, r.english, r4User, s.ts(60))
+	}
 }
 
 // sandwormCutoverDay is Season 3 day 58 counted from the season's start (start + 57),
