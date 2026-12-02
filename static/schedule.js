@@ -231,8 +231,14 @@ async function loadWeek() {
     // Update navigator labels
     document.getElementById('week-range-label').textContent = formatDateRange(currentWeekStart);
 
-    // Update day-card picker
-    const picker = document.getElementById('day-card-picker');
+    // The one day picker, shared by Day Card and Announce (private-docs 129). Rebuilt for
+    // the week on screen, it keeps the day that was selected if it is still shown, else
+    // TODAY if today is shown, else Monday. Kept-first because this also runs after every
+    // event save in the same week, which must not snap a chosen day back; today-second
+    // because Announce needs today far more often than Monday, and an announcement for the
+    // wrong day still reads as a valid one.
+    const picker = document.getElementById('day-picker');
+    const previous = picker.value;
     picker.replaceChildren();
     dates.forEach(d => {
         const opt = document.createElement('option');
@@ -240,6 +246,8 @@ async function loadWeek() {
         opt.textContent = formatDateShort(d);
         picker.appendChild(opt);
     });
+    const today = todayGameDate();
+    picker.value = dates.includes(previous) ? previous : (dates.includes(today) ? today : dates[0]);
 
     try {
         // A manager also gets the rows taken off the main schedule, badged, so one can be
@@ -2262,7 +2270,7 @@ function bindEvents() {
     initAnnouncement();
 
     document.getElementById('btn-day-card').addEventListener('click', () => {
-        const dateStr = document.getElementById('day-card-picker').value;
+        const dateStr = document.getElementById('day-picker').value;
         const sec = document.getElementById('canvas-section');
         const title = document.getElementById('canvas-section-title');
         title.dataset.mode = 'day';
@@ -2414,8 +2422,7 @@ function renderAnnounceDropped(dropped) {
 }
 
 async function runAnnouncement() {
-    const dateEl = document.getElementById('announce-date');
-    const date = (dateEl && dateEl.value) || todayGameDate();
+    const date = document.getElementById('day-picker').value || todayGameDate();
     document.getElementById('announce-status').textContent = '';
 
     let data;
@@ -2485,7 +2492,10 @@ function warnIfAnnouncementTooLong(len) {
 function initAnnouncement() {
     const btn = document.getElementById('btn-announce');
     if (!btn) return;
-    const dateEl = document.getElementById('announce-date');
-    if (dateEl && !dateEl.value) dateEl.value = todayGameDate();
     btn.addEventListener('click', runAnnouncement);
+    // The status line describes the LAST announcement; once the day changes it would be
+    // read as describing the new one.
+    document.getElementById('day-picker').addEventListener('change', () => {
+        document.getElementById('announce-status').textContent = '';
+    });
 }

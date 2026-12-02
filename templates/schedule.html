@@ -52,13 +52,12 @@
                     <option value="2">2 cols</option>
                 </select>
             </span>
+            <!-- One day for both buttons (private-docs 129): Day Card and Announce answer the
+                 same question, and two look-alike pickers with different defaults read as one. -->
             <span class="output-btn-group">
                 <button class="btn btn-secondary btn-sm" id="btn-day-card"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-calendar"/></svg> Day Card</button>
-                <select id="day-card-picker" class="day-card-picker" title="Select day for card"></select>
-            </span>
-            <span class="output-btn-group">
+                <select id="day-picker" class="day-card-picker" title="Day for Day Card and Announce"></select>
                 <button class="btn btn-secondary btn-sm" id="btn-announce"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-speakerphone"/></svg> Announce</button>
-                <input type="date" id="announce-date" class="day-card-picker" title="Day to announce">
             </span>
         </div>
         <!-- Which events the last Announce click left out, and why. A post that is
