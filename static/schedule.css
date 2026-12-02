@@ -732,3 +732,35 @@ span.flatpickr-weekday {
     .tr-table tbody td:nth-child(5) { grid-area: updated; }
     .tr-table .tr-input { min-width: 0; }
 }
+
+/* ── Picture preview: language and notes (private-docs 347) ───────────────── */
+
+.canvas-actions { flex-wrap: wrap; align-items: center; }
+
+.image-lang-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    font-size: 0.85rem;
+}
+
+.note-overrides {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.note-override-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 8px;
+    align-items: end;
+}
+
+.note-override-label {
+    grid-column: 1 / -1;
+    font-size: 0.85rem;
+    color: var(--color-text-mid);
+}

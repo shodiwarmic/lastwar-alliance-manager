@@ -287,6 +287,132 @@ async function loadImageTranslations() {
     (imgTrans.entries || []).forEach(e => { imgTransIndex[e.lang + '\0' + e.kind + '\0' + e.ref] = e; });
 }
 
+// An image context: every string the two canvas renderers draw goes through one.
+// For English it hands back exactly the English, so the English pictures are the
+// pictures they always were. For another language it looks each string up in the
+// store and falls back to the English — never a blank — recording what it fell back
+// on in `missing`, which the preview lists under the picture.
+//
+// Short codes (MG, ZS, a server event's short name) are never looked up: when a
+// translated name does not fit, the renderers draw the English code (owner,
+// 2026-12-01). VS-day short forms are words, so they are labels like any other.
+//
+// The label keys and their English are catalogued in scheduleImageLabels
+// (schedule_translations.go). Each X.t(key, English) call below must carry the
+// catalogue's English exactly; TestScheduleImageLabelsMatchRenderer reads this file.
+function imageContext(lang, notes) {
+    const en = !lang || lang === 'en';
+    const missing = new Set();
+    const look = (kind, ref, english) => {
+        if (en || !english) return english;
+        const e = imgTransIndex[lang + '\0' + kind + '\0' + ref];
+        if (e && e.value) return e.value;
+        missing.add(english);
+        return english;
+    };
+    // For a fallback drawn only when the full form does not fit (the VS-day short
+    // form): looked up, but not reported as missing, since it is usually not drawn.
+    const quiet = (kind, ref, english) => {
+        const e = !en && imgTransIndex[lang + '\0' + kind + '\0' + ref];
+        return e && e.value ? e.value : english;
+    };
+    let dateFmt = null;
+    if (!en) {
+        try {
+            dateFmt = new Intl.DateTimeFormat(lang, { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+        } catch { dateFmt = null; }
+    }
+    const X = {
+        lang: en ? 'en' : lang,
+        missing,
+        t(key, english, vars) {
+            let out = look('label', key, english);
+            if (vars) Object.keys(vars).forEach(k => { out = out.split('{' + k + '}').join(String(vars[k])); });
+            return out;
+        },
+        typeName: evt => look('event_type', String(evt.event_type_id), evt.type_name),
+        seName: se => look('server_event', String(se.id), se.name),
+        // English keeps the hand-built "Mon Nov 30"; Intl's English adds a comma.
+        date: d => (dateFmt ? dateFmt.format(new Date(d + 'T12:00:00Z')) : formatDateShort(d)),
+        vs(d) {
+            const th = getVSTheme(d);
+            const i = VS_THEMES.indexOf(th);
+            return { icon: th.icon, label: look('label', 'vs.' + i, th.label), short: quiet('label', 'vs.' + i + '.short', th.short) };
+        },
+        group: g => X.t('group', '{colour} Group', { colour: look('label', 'colour.' + g, STARRED_GROUP_NAMES[g] || String(g)) }),
+        serverList(g) {
+            const list = starredServersIn(g);
+            return list.length ? list.join(', ') : X.t('starred_none', 'no servers known yet');
+        },
+        level: lvl => X.t('level', 'Lv.{level}', { level: lvl }),
+        allDay: () => X.t('all_day', 'All Day'),
+        timeST: tm => X.t('time_st', '{time} ST', { time: tm }),
+        seasonDay: (season, day) => X.t('season_day', 'S{season} · D{day}', { season, day }),
+        dsReg: () => X.t('ds_reg', '⚡ DS registration closes Thu 00:00 ST'),
+        noEvents: () => X.t('no_events', 'No events scheduled'),
+        shiny: (group, servers) => X.t('starred_shiny', '{group} shiny: {servers}', { group, servers }),
+        tf: (tf, full) => (full ? X.t('tf_full', 'Task Force {tf}', { tf }) : X.t('tf_short', 'TF {tf}', { tf })),
+        // Notes: an officer's override when it was written for these exact notes, else
+        // the machine translation prepared before drawing, else the English.
+        note(evt) {
+            if (en || !evt.notes) return evt.notes;
+            const text = notes && notes[evt.id];
+            if (text) return text;
+            missing.add('notes: ' + evt.notes.slice(0, 30));
+            return evt.notes;
+        },
+    };
+    return X;
+}
+
+const IMG_EN = imageContext('en');
+
+// Machine translations of notes, per "lang\0text", kept for the page's life so a
+// redraw or a theme change asks nothing twice.
+const noteTranslationCache = new Map();
+
+// Builds the context for `lang` before drawing: notes need a round trip, drawing must
+// not. Notes go to /api/translate/batch WITHOUT a source (they are member prose); a
+// refusal (no server backend, budget, rate limit) leaves them in English.
+async function prepareImageContext(lang, evts) {
+    if (!lang || lang === 'en') return IMG_EN;
+    const notes = {};
+    const want = [];
+    evts.forEach(evt => {
+        const text = (evt.notes || '').trim();
+        if (!text) return;
+        const o = imgTransIndex[lang + '\0note\0' + evt.id];
+        if (o && o.value && o.source_text === text) { notes[evt.id] = o.value; return; }
+        const hit = noteTranslationCache.get(lang + '\0' + text);
+        if (hit) { notes[evt.id] = hit; return; }
+        want.push({ id: evt.id, text });
+    });
+    const texts = [...new Set(want.map(w => w.text))].slice(0, 128);
+    if (texts.length) {
+        try {
+            const res = await fetch('/api/translate/batch', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ texts, target: lang }),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                texts.forEach((t, i) => {
+                    const r = data.results[i];
+                    const value = r && (r.already_target ? t : r.translated_text);
+                    if (value) noteTranslationCache.set(lang + '\0' + t, value);
+                });
+            }
+        } catch (err) {
+            console.error('prepareImageContext:', err);
+        }
+        want.forEach(w => {
+            const hit = noteTranslationCache.get(lang + '\0' + w.text);
+            if (hit) notes[w.id] = hit;
+        });
+    }
+    return imageContext(lang, notes);
+}
+
 // ── Starred missions ──────────────────────────────────────────────────────────
 //
 // `days` is a date → group map computed by the SERVER. The three-day residue is
@@ -649,12 +775,14 @@ function isStormEvent(evt) {
     return evt.type_short === 'DS';
 }
 
-function eventExportNames(evt) {
-    const tfShort = evt.task_force ? ' TF ' + evt.task_force : '';
-    const tfFull = evt.task_force ? ' Task Force ' + evt.task_force : '';
+function eventExportNames(evt, X = IMG_EN) {
+    const tfShort = evt.task_force ? ' ' + X.tf(evt.task_force, false) : '';
+    const tfFull = evt.task_force ? ' ' + X.tf(evt.task_force, true) : '';
+    const name = X.typeName(evt);
     return {
-        full:  evt.type_icon + ' ' + evt.type_name + tfFull,
-        mid:   evt.type_icon + ' ' + evt.type_name + tfShort,
+        full:  evt.type_icon + ' ' + name + tfFull,
+        mid:   evt.type_icon + ' ' + name + tfShort,
+        // The short code stays English in every language.
         short: evt.type_icon + ' ' + evt.type_short + tfShort,
     };
 }
@@ -1642,8 +1770,8 @@ function buildTextOutput() {
 
 // ── Canvas: Week Image ────────────────────────────────────────────────────────
 
-function drawWeekImage() {
-    lastDraw = { fn: drawWeekImage, args: [] };
+function drawWeekImage(X = IMG_EN) {
+    lastDraw = { fn: drawWeekImage, args: [X] };
 
     const dates = weekDates(currentWeekStart);
 
@@ -1715,7 +1843,7 @@ function drawWeekImage() {
             if (!dates.some(x => starredGroupOn(x) === group)) continue;
             starredLegend.push({
                 group,
-                lines: wrapNoteLines(measure, starredServerList(group), listMaxW),
+                lines: wrapNoteLines(measure, X.serverList(group), listMaxW),
             });
         }
     }
@@ -1784,7 +1912,7 @@ function drawWeekImage() {
             const blockH  = seBanners.length * banLineH;
             let by = y + (banH - blockH) / 2 + banLineH - 4;
             seBanners.forEach(e => {
-                ctx.fillText(fitText(e.icon + ' ' + e.name, e.icon + ' ' + e.short_name, bAvailW),
+                ctx.fillText(fitText(e.icon + ' ' + X.seName(e), e.icon + ' ' + e.short_name, bAvailW),
                     x + colW / 2, by, bAvailW);
                 by += banLineH;
             });
@@ -1803,7 +1931,7 @@ function drawWeekImage() {
         ctx.fillStyle = C.dateText;
         ctx.font = 'bold 15px ' + font;
         ctx.textAlign = 'center';
-        ctx.fillText(formatDateShort(d), x + colW / 2, hdrY + 20, colW - 12);
+        ctx.fillText(X.date(d), x + colW / 2, hdrY + 20, colW - 12);
 
         // Season day (small, under date)
         const seDay = dayOfSeason(d);
@@ -1811,12 +1939,12 @@ function drawWeekImage() {
         if (hasSeasonInfo) {
             ctx.fillStyle = C.seasonText;
             ctx.font = '11px ' + font;
-            ctx.fillText('S' + settings.current_season + ' · D' + seDay, x + colW / 2, hdrY + 36, colW - 12);
+            ctx.fillText(X.seasonDay(settings.current_season, seDay), x + colW / 2, hdrY + 36, colW - 12);
         }
 
         // VS theme, then the starred group tag on the bottom line when there is one.
         const grpToday = starredGroupOn(d);
-        const vs = getVSTheme(d);
+        const vs = X.vs(d);
         ctx.fillStyle = 'rgba(255,255,255,0.80)';
         ctx.font = '11px ' + font;
         const vsBaseY = grpToday
@@ -1832,7 +1960,7 @@ function drawWeekImage() {
             // where coloured text alone is legible in one theme and muddy in the
             // other.
             ctx.font = 'bold 11px ' + font;
-            const tagText = STARRED_ICON + ' ' + starredGroupLabel(grpToday);
+            const tagText = STARRED_ICON + ' ' + X.group(grpToday);
             const tagW  = Math.min(ctx.measureText(tagText).width, colW - 28);
             const pillH = 16;
             const pillW = tagW + 16;
@@ -1867,24 +1995,24 @@ function drawWeekImage() {
 
             if (isStormEvent(entry)) {
                 // Desert Storm — amber styling, same row layout
-                const n = eventExportNames(entry);
+                const n = eventExportNames(entry, X);
                 ctx.fillStyle = C.stormText;
                 ctx.textAlign = 'left';
                 ctx.fillText(fitText(n.full, fitText(n.mid, n.short, nameAvailW), nameAvailW), x + padX, evtY, nameAvailW);
                 ctx.fillStyle = C.stormText;
                 ctx.textAlign = 'right';
-                ctx.fillText(entry.all_day ? 'All Day' : formatTime(entry.event_time), x + colW - padX, evtY);
+                ctx.fillText(entry.all_day ? X.allDay() : formatTime(entry.event_time), x + colW - padX, evtY);
             } else {
                 // Regular event
                 ctx.fillStyle = C.evtName;
                 ctx.textAlign = 'left';
-                const lvl       = entry.level != null ? ' Lv.' + entry.level : '';
-                const nameFull  = entry.type_icon + ' ' + entry.type_name  + lvl;
+                const lvl       = entry.level != null ? ' ' + X.level(entry.level) : '';
+                const nameFull  = entry.type_icon + ' ' + X.typeName(entry) + lvl;
                 const nameShort = entry.type_icon + ' ' + entry.type_short + lvl;
                 ctx.fillText(fitText(nameFull, nameShort, nameAvailW), x + padX, evtY, nameAvailW);
                 ctx.fillStyle = C.evtTime;
                 ctx.textAlign = 'right';
-                ctx.fillText(entry.all_day ? 'All Day' : formatTime(entry.event_time), x + colW - padX, evtY);
+                ctx.fillText(entry.all_day ? X.allDay() : formatTime(entry.event_time), x + colW - padX, evtY);
             }
 
             evtY += rowH;
@@ -1915,7 +2043,7 @@ function drawWeekImage() {
             let ly = boxY + legendBoxPad / 2 + 13;
             ctx.font = 'bold 13px ' + font;
             ctx.fillStyle = grpColor[entry.group] || C.evtName;
-            ctx.fillText(STARRED_ICON + ' ' + starredGroupLabel(entry.group), edge + 10, ly);
+            ctx.fillText(STARRED_ICON + ' ' + X.group(entry.group), edge + 10, ly);
             ly += legendLineH;
 
             // Full-strength body text, not the muted tone: these numbers are the
@@ -1936,15 +2064,15 @@ function drawWeekImage() {
 
 // ── Canvas: Day Card ──────────────────────────────────────────────────────────
 
-function drawDayCard(dateStr) {
-    lastDraw = { fn: drawDayCard, args: [dateStr] };
+function drawDayCard(dateStr, X = IMG_EN) {
+    lastDraw = { fn: drawDayCard, args: [dateStr, X] };
 
     // ── Palette — reads current theme tokens at draw time ─────────────────
     const C = getCanvasPalette();
 
     const font  = 'Segoe UI, Tahoma, Verdana, sans-serif';
     const pad   = 32;  // horizontal padding inside card
-    const vs    = getVSTheme(dateStr);
+    const vs    = X.vs(dateStr);
     const seDay = dayOfSeason(dateStr);
     const dates     = weekDates(currentWeekStart);
     const seBanners = serverEvents.filter(e => getServerEventOccurrencesInWeek(e, dates).has(dateStr));
@@ -1966,7 +2094,7 @@ function drawDayCard(dateStr) {
     _tmpCtx.font = '11px ' + font;
     function countNoteLines(evt) {
         if (!evt.notes) return 0;
-        return wrapNoteLines(_tmpCtx, evt.notes, noteMaxW).length;
+        return wrapNoteLines(_tmpCtx, X.note(evt), noteMaxW).length;
     }
 
     let eventsH = dayEvts.reduce((s, e) => s + evtRowH + countNoteLines(e) * noteLineH, 0);
@@ -1977,7 +2105,7 @@ function drawDayCard(dateStr) {
     // list wraps and the canvas height has to be known up front.
     const starredGroupToday = starredGroupOn(dateStr);
     const starredLines = starredGroupToday
-        ? wrapNoteLines(_tmpCtx, STARRED_ICON + ' ' + starredGroupLabel(starredGroupToday) + ' shiny: ' + starredServerList(starredGroupToday), noteMaxW)
+        ? wrapNoteLines(_tmpCtx, STARRED_ICON + ' ' + X.shiny(X.group(starredGroupToday), X.serverList(starredGroupToday)), noteMaxW)
         : [];
     const starredH = starredLines.length ? starredLines.length * noteLineH + 14 : 0;
 
@@ -2022,12 +2150,12 @@ function drawDayCard(dateStr) {
     ctx.fillStyle = C.hdrText;
     ctx.font = 'bold 24px ' + font;
     ctx.textAlign = 'center';
-    ctx.fillText(formatDateShort(dateStr), W / 2, 12 + 32);
+    ctx.fillText(X.date(dateStr), W / 2, 12 + 32);
 
     // Season + VS theme row
     const subParts = [];
     if (seDay !== null && settings.current_season) {
-        subParts.push('S' + settings.current_season + ' · D' + seDay);
+        subParts.push(X.seasonDay(settings.current_season, seDay));
     }
     const vsAvailW = W - pad * 2;
     const vsFull  = vs.icon + ' ' + vs.label;
@@ -2059,7 +2187,7 @@ function drawDayCard(dateStr) {
         ctx.fillStyle = C.evtTime;
         ctx.font = '13px ' + font;
         ctx.textAlign = 'center';
-        ctx.fillText('No events scheduled', W / 2, y);
+        ctx.fillText(X.noEvents(), W / 2, y);
         y += evtRowH;
     }
 
@@ -2068,7 +2196,7 @@ function drawDayCard(dateStr) {
 
         if (isStormEvent(entry)) {
             // Desert Storm — amber text, same row layout as regular events
-            const n = eventExportNames(entry);
+            const n = eventExportNames(entry, X);
             ctx.fillStyle = C.stormText;
             ctx.textAlign = 'left';
             const sLabel = ctx.measureText(n.full).width <= nameAvailW ? n.full
@@ -2076,26 +2204,26 @@ function drawDayCard(dateStr) {
             ctx.fillText(sLabel, pad, y, nameAvailW);
             ctx.font = '13px ' + font;
             ctx.textAlign = 'right';
-            ctx.fillText(entry.all_day ? 'All Day' : formatTime(entry.event_time) + ' ST', W - pad, y);
+            ctx.fillText(entry.all_day ? X.allDay() : X.timeST(formatTime(entry.event_time)), W - pad, y);
         } else {
             // Regular event
             ctx.fillStyle = C.evtName;
             ctx.textAlign = 'left';
-            const lvl       = entry.level != null ? ' Lv.' + entry.level : '';
-            const nameFull  = entry.type_icon + ' ' + entry.type_name  + lvl;
+            const lvl       = entry.level != null ? ' ' + X.level(entry.level) : '';
+            const nameFull  = entry.type_icon + ' ' + X.typeName(entry) + lvl;
             const nameShort = entry.type_icon + ' ' + entry.type_short + lvl;
             ctx.fillText(ctx.measureText(nameFull).width <= nameAvailW ? nameFull : nameShort, pad, y, nameAvailW);
             ctx.fillStyle = C.evtTime;
             ctx.font = '13px ' + font;
             ctx.textAlign = 'right';
-            ctx.fillText(entry.all_day ? 'All Day' : formatTime(entry.event_time) + ' ST', W - pad, y);
+            ctx.fillText(entry.all_day ? X.allDay() : X.timeST(formatTime(entry.event_time)), W - pad, y);
 
             if (entry.notes) {
                 y += evtRowH;
                 ctx.fillStyle = C.notesText;
                 ctx.font = '11px ' + font;
                 ctx.textAlign = 'left';
-                const noteLines = wrapNoteLines(ctx, entry.notes, noteMaxW);
+                const noteLines = wrapNoteLines(ctx, X.note(entry), noteMaxW);
                 noteLines.forEach((line, li) => {
                     ctx.fillText(line, pad + 20, y - 4 + li * noteLineH);
                 });
@@ -2112,7 +2240,7 @@ function drawDayCard(dateStr) {
         ctx.fillStyle = C.stormText;
         ctx.font = '600 12px ' + font;
         ctx.textAlign = 'left';
-        ctx.fillText(DS_REG_MARKER_TEXT, pad, y + 4, W - pad * 2);
+        ctx.fillText(X.dsReg(), pad, y + 4, W - pad * 2);
         y += regMarkerH;
     }
 
@@ -2140,7 +2268,7 @@ function drawDayCard(dateStr) {
         const bAvailW = W - pad * 2 - 10;
         let by = y + 13;
         seBanners.forEach(e => {
-            const full  = e.icon + ' ' + e.name;
+            const full  = e.icon + ' ' + X.seName(e);
             const short = e.icon + ' ' + e.short_name;
             ctx.fillText(ctx.measureText(full).width <= bAvailW ? full : short, W / 2, by, bAvailW);
             by += banLineH;
@@ -2156,7 +2284,19 @@ function wrapNoteLines(ctx, text, maxW) {
     const lines = [];
     for (const paragraph of text.split('\n')) {
         if (paragraph === '') { lines.push(''); continue; }
-        const words = paragraph.split(' ');
+        // A "word" wider than the whole line is broken by character. Languages written
+        // without spaces (Japanese, Chinese, Thai) are one long word to a split on ' ',
+        // and the note lines are drawn without a maxWidth, so they would run off the card.
+        const words = [];
+        for (const word of paragraph.split(' ')) {
+            if (ctx.measureText(word).width <= maxW) { words.push(word); continue; }
+            let piece = '';
+            for (const ch of word) {
+                if (piece && ctx.measureText(piece + ch).width > maxW) { words.push(piece); piece = ''; }
+                piece += ch;
+            }
+            if (piece) words.push(piece);
+        }
         let current = '';
         for (const word of words) {
             const test = current ? current + ' ' + word : word;
@@ -2232,6 +2372,153 @@ async function init() {
     if (CAN_MANAGE && window.ScheduleTranslationsTab) window.ScheduleTranslationsTab.init();
 }
 
+// ── Picture preview: language, downloads, notes (private-docs 347) ───────────
+
+// What the preview is showing: the week image, or one day's card.
+let preview = { mode: 'week', date: '' };
+let previewSeq = 0;
+
+// An in-game announcement holds this many pictures.
+const ANNOUNCEMENT_PICTURES = 4;
+
+function imageLangName(code) {
+    try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch { return code; }
+}
+
+// English plus the alliance's languages; hidden while there are none.
+function populateImageLangSelect() {
+    const sel = document.getElementById('image-lang');
+    const langs = imgTrans.languages || [];
+    const keep = sel.value;
+    sel.replaceChildren();
+    ['en', ...langs].forEach(code => {
+        const opt = document.createElement('option');
+        opt.value = code;
+        opt.textContent = code === 'en' ? 'English' : imageLangName(code);
+        sel.appendChild(opt);
+    });
+    sel.value = ['en', ...langs].includes(keep) ? keep : 'en';
+    document.getElementById('image-lang-row').classList.toggle('hidden', !langs.length);
+    const all = document.getElementById('btn-download-all');
+    all.classList.toggle('hidden', !langs.length);
+    all.lastElementChild.textContent = 'Download all languages (' + (langs.length + 1) + ')';
+}
+
+function previewEvents() {
+    return preview.mode === 'day' ? shareableEvents().filter(e => e.event_date === preview.date) : [];
+}
+
+function drawPreview(X) {
+    if (preview.mode === 'day') drawDayCard(preview.date, X);
+    else drawWeekImage(X);
+}
+
+async function renderPreview() {
+    populateImageLangSelect();
+    const lang = document.getElementById('image-lang').value || 'en';
+    const seq = ++previewSeq;
+    const X = await prepareImageContext(lang, previewEvents());
+    if (seq !== previewSeq) return;   // a newer render started while notes were fetched
+    drawPreview(X);
+    renderMissing(X);
+    renderNoteOverrides(X);
+}
+
+// Says what the picture still shows in English. A picture with three English words in
+// it looks finished to everyone who can't read the rest.
+function renderMissing(X) {
+    const el = document.getElementById('image-missing');
+    el.replaceChildren();
+    if (X.lang === 'en' || !X.missing.size) { el.classList.add('hidden'); return; }
+    const list = [...X.missing];
+    el.append('Shown in English (' + imageLangName(X.lang) + ' missing): '
+        + list.slice(0, 10).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '') + '. ');
+    const tab = document.querySelector('.tab-btn[data-tab="translations"]');
+    if (tab) {
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'btn btn-ghost btn-sm';
+        link.textContent = 'Add translations';
+        link.addEventListener('click', () => tab.click());
+        el.appendChild(link);
+    }
+    el.classList.remove('hidden');
+}
+
+// Day Card in another language, for managers: each note with its translation, editable.
+// Saving stores an override written for these exact notes; edit the note and the
+// override stops applying, rather than captioning the new note with the old words.
+function renderNoteOverrides(X) {
+    const wrap = document.getElementById('note-overrides');
+    wrap.replaceChildren();
+    const evts = previewEvents().filter(e => (e.notes || '').trim());
+    if (!CAN_MANAGE || X.lang === 'en' || !evts.length) { wrap.classList.add('hidden'); return; }
+    const head = document.createElement('h4');
+    head.textContent = 'Notes in ' + imageLangName(X.lang);
+    wrap.appendChild(head);
+    evts.forEach(evt => {
+        const row = document.createElement('div');
+        row.className = 'note-override-row';
+        const label = document.createElement('div');
+        label.className = 'note-override-label';
+        label.textContent = evt.type_icon + ' ' + evt.type_name + ' — ' + evt.notes;
+        const input = document.createElement('textarea');
+        input.className = 'form-input';
+        input.rows = 2;
+        input.lang = X.lang;
+        input.value = X.note(evt) === evt.notes ? '' : X.note(evt);
+        input.placeholder = 'Translation of the note';
+        const save = document.createElement('button');
+        save.className = 'btn btn-secondary btn-sm';
+        save.replaceChildren(svgIcon('device-floppy', 14), document.createTextNode(' Save'));
+        save.addEventListener('click', async () => {
+            const res = await fetch('/api/schedule/translations', {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ entries: [{ lang: X.lang, kind: 'note', ref: String(evt.id), value: input.value, status: 'confirmed' }] }),
+            });
+            if (!res.ok) { showToast('Could not save the note.', 'error'); return; }
+            showToast(input.value.trim() ? 'Note translation saved.' : 'Override cleared; the machine translation is used.');
+            await loadImageTranslations();
+            renderPreview();
+        });
+        row.append(label, input, save);
+        wrap.appendChild(row);
+    });
+    wrap.classList.remove('hidden');
+}
+
+function downloadCanvas(lang) {
+    const canvas = document.getElementById('schedule-canvas');
+    const a = document.createElement('a');
+    a.download = (preview.mode === 'day' ? 'daycard-' + preview.date : 'schedule-' + currentWeekStart) + '-' + lang + '.png';
+    a.href = canvas.toDataURL('image/png');
+    a.click();
+}
+
+// One picture per language, English first, in the alliance's order. A phone may ask
+// once to allow several downloads. Past four pictures it warns — an announcement holds
+// four — but downloads them all anyway.
+async function downloadAllLanguages() {
+    const langs = ['en', ...(imgTrans.languages || [])];
+    if (langs.length > ANNOUNCEMENT_PICTURES) {
+        showToast('That is ' + langs.length + ' pictures; an in-game announcement holds ' + ANNOUNCEMENT_PICTURES + '.', 'error', 7000);
+    }
+    const btn = document.getElementById('btn-download-all');
+    btn.disabled = true;
+    const seq = ++previewSeq;
+    try {
+        for (const lang of langs) {
+            const X = await prepareImageContext(lang, previewEvents());
+            drawPreview(X);
+            downloadCanvas(lang);
+            await new Promise(r => setTimeout(r, 350));
+        }
+    } finally {
+        btn.disabled = false;
+        if (seq === previewSeq) renderPreview();
+    }
+}
+
 // ── Event binding ─────────────────────────────────────────────────────────────
 
 function bindEvents() {
@@ -2278,7 +2565,8 @@ function bindEvents() {
         title.replaceChildren(svgIcon('photo', 16), document.createTextNode(' Week Image'));
         document.getElementById('text-output-section').classList.add('hidden');
         sec.classList.remove('hidden');
-        drawWeekImage();
+        preview = { mode: 'week', date: currentWeekStart };
+        renderPreview();
     }
 
     document.getElementById('btn-week-image').addEventListener('click', showWeekImage);
@@ -2286,9 +2574,12 @@ function bindEvents() {
     document.getElementById('week-image-cols').addEventListener('change', () => {
         if (!document.getElementById('canvas-section').classList.contains('hidden') &&
             document.getElementById('canvas-section-title').dataset.mode === 'week') {
-            drawWeekImage();
+            renderPreview();
         }
     });
+
+    document.getElementById('image-lang').addEventListener('change', renderPreview);
+    document.getElementById('btn-download-all').addEventListener('click', downloadAllLanguages);
 
     initAnnouncement();
 
@@ -2300,7 +2591,8 @@ function bindEvents() {
         title.replaceChildren(svgIcon('calendar', 16), document.createTextNode(' Day Card – ' + formatDateShort(dateStr)));
         document.getElementById('text-output-section').classList.add('hidden');
         sec.classList.remove('hidden');
-        drawDayCard(dateStr);
+        preview = { mode: 'day', date: dateStr };
+        renderPreview();
     });
 
     document.getElementById('btn-close-canvas').addEventListener('click', () => {
@@ -2308,11 +2600,7 @@ function bindEvents() {
     });
 
     document.getElementById('btn-download-png').addEventListener('click', () => {
-        const canvas = document.getElementById('schedule-canvas');
-        const a = document.createElement('a');
-        a.download = 'schedule.png';
-        a.href = canvas.toDataURL('image/png');
-        a.click();
+        downloadCanvas(document.getElementById('image-lang').value || 'en');
     });
 
     // Event modal
