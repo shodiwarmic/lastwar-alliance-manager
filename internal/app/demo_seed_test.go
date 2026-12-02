@@ -205,3 +205,34 @@ func TestDemoDonationsDeriveCoherently(t *testing.T) {
 		t.Errorf("only %d whole weeks", whole)
 	}
 }
+
+// The demo's Spanish picture rows must belong to what they translate: the custom types it
+// adds, plus migration 092's seed, every source_text the English it was written for.
+func TestDemoPictureTranslationsMatchTheirSource(t *testing.T) {
+	setupDemoSeedTestDB(t)
+	rows, err := db.Query(`SELECT kind, ref, source_text FROM schedule_translations WHERE lang = 'es'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type rec struct{ kind, ref, src string }
+	var recs []rec
+	for rows.Next() {
+		var r rec
+		rows.Scan(&r.kind, &r.ref, &r.src)
+		recs = append(recs, r)
+	}
+	rows.Close()
+	types := 0
+	for _, r := range recs {
+		src, ok, err := resolveTranslationSource(db, r.kind, r.ref)
+		if err != nil || !ok || src != r.src {
+			t.Errorf("%s %s: records %q, current English %q (%v)", r.kind, r.ref, r.src, src, err)
+		}
+		if r.kind == "event_type" {
+			types++
+		}
+	}
+	if types < 7 {
+		t.Errorf("%d Spanish event-type names, want the 5 game names + the 2 demo types", types)
+	}
+}

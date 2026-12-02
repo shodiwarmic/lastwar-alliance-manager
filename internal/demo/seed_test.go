@@ -61,6 +61,7 @@ var seededTables = []string{
 	"season_war_attendance", "season_faction_battles", "season_resource_observations", "season_rank_cutoffs",
 	"season_trade_posts", "season_trade_post_observations", "season_participation_events",
 	"season_participation_event_entries", "season_member_exemptions",
+	"schedule_image_languages", "schedule_translations",
 }
 
 func TestSeedCoversEveryArea(t *testing.T) {

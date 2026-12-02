@@ -340,6 +340,28 @@ func (s *seeder) schedule() {
 			add("TC", contest, d, "19:00", nil, nil, "")
 		}
 	}
+	s.pictureTranslations(meeting, contest)
+}
+
+// pictureTranslations gives the demo one extra picture language, Spanish, so a visitor
+// sees the schedule pictures translated. Migration 092 already carries the labels, the
+// VS days and the game's event names; the demo adds its two custom types, in our own
+// Spanish. Its other custom names stay untranslated, so the preview's "Shown in
+// English" line has something to show.
+func (s *seeder) pictureTranslations(meeting, contest int64) {
+	s.exec(`INSERT INTO schedule_image_languages (lang, position) VALUES ('es', 0)`)
+	// Migration 092's game-name rows carry the migration's own time; pin them to the
+	// anchor like every other demo timestamp, so two seeds are identical.
+	s.exec(`UPDATE schedule_translations SET updated_at = ? WHERE updated_by IS NULL`, s.ts(90))
+	type row struct{ kind, ref, english, value string }
+	rows := []row{
+		{"event_type", fmt.Sprint(meeting), "Officer Meeting", "Reunión de oficiales"},
+		{"event_type", fmt.Sprint(contest), "Truck Contest", "Concurso de camiones"},
+	}
+	for _, r := range rows {
+		s.exec(`INSERT INTO schedule_translations (lang, kind, ref, value, status, source_text, updated_by, updated_at)
+			VALUES ('es', ?, ?, ?, 'confirmed', ?, ?, ?)`, r.kind, r.ref, r.value, r.english, r4User, s.ts(60))
+	}
 }
 
 // sandwormCutoverDay is Season 3 day 58 counted from the season's start (start + 57),

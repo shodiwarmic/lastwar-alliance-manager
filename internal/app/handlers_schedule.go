@@ -966,6 +966,8 @@ func deleteScheduleEventType(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	deleteTranslationsFor("event_type", id)
+
 	user := getAuthUser(r)
 	logActivity(user.ID, user.Username, "deleted", "schedule_event_type", name, false)
 
@@ -2257,6 +2259,8 @@ func deleteServerEvent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Database error", http.StatusInternalServerError)
 		return
 	}
+
+	deleteTranslationsFor("server_event", id)
 
 	user := getAuthUser(r)
 	logActivity(user.ID, user.Username, "deleted", "server_event", name, false)

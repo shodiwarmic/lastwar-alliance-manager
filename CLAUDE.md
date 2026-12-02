@@ -95,7 +95,7 @@ and a text's duplicate rows heal to one when it is next saved. Each change logs 
 duplicates, and choosing which mapping wins is a human's call.
 
 **`entity_type` values** (use these exact strings — they map to human labels in `activity.js`):
-`member`, `alias`, `user`, `prospect`, `ally`, `agreement_type`, `train_log`, `eligibility_rule`, `oc_category`, `oc_responsibility`, `oc_assignee`, `award_type`, `awards`, `file`, `file_tag`, `schedule`, `storm_assignments`, `storm_config`, `storm_group`, `invite`, `password_reset_link`, `vs_points`, `power_records`, `permissions`, `settings`, `credentials`, `accountability_strike`, `strike_type`, `participation_board`, `participation_exception`, `storm_attendance`, `poll_template`, `poll_instance`, `lastrank_sync`, `lastrank_review`, `season_reward_tier`, `rank_preview`, `update`, `vs_week_minimum`, `donations`, `donation_week_minimum`
+`member`, `alias`, `user`, `prospect`, `ally`, `agreement_type`, `train_log`, `eligibility_rule`, `oc_category`, `oc_responsibility`, `oc_assignee`, `award_type`, `awards`, `file`, `file_tag`, `schedule`, `storm_assignments`, `storm_config`, `storm_group`, `invite`, `password_reset_link`, `vs_points`, `power_records`, `permissions`, `settings`, `credentials`, `accountability_strike`, `strike_type`, `participation_board`, `participation_exception`, `storm_attendance`, `poll_template`, `poll_instance`, `lastrank_sync`, `lastrank_review`, `season_reward_tier`, `rank_preview`, `update`, `vs_week_minimum`, `donations`, `donation_week_minimum`, `schedule_translation`
 
 When adding a new entity type, also add it to the `ENTITY_LABELS` (and `ENTITY_LABELS_PLURAL` if applicable) maps in `static/activity.js`.
 
@@ -1137,6 +1137,69 @@ the live database.
   purge for rows pushed before 078. Deleting a season *event* clears the stamps but
   keeps the calendar rows: changing the plan is not retracting what is already
   scheduled.
+
+### Schedule pictures in other languages: one store, English as the fallback
+
+The Week Image and Day Card can be drawn in the alliance's extra languages
+(`schedule_image_languages`, migration 092). Every string the two canvas renderers draw
+goes through an **image context** (`imageContext` / `prepareImageContext`, `schedule.js`).
+For English it returns exactly the English. For any other language it looks the string
+up in `schedule_translations` and **falls back to the English, never to a blank**,
+recording the fallback for the preview's "Shown in English" line.
+
+- **One table, four kinds**, keyed `(lang, kind, ref)`: `label` (a key of
+  `scheduleImageLabels`, `schedule_translations.go`), `event_type` / `server_event` (the
+  row id), and `note` (one event's notes, an officer's override of the machine
+  translation). **The server writes `source_text`**, the English a value was translated
+  from, on every save. A renamed type shows "English changed" in the editor, and a note
+  override applies only while it still matches the note. Never let the client supply it.
+- **A label is defined twice, on purpose:** in `scheduleImageLabels` (the server needs the
+  English to stamp `source_text` and to build the CSV) and as the fallback literal at its
+  `X.t(key, English)` call in `schedule.js`. `TestScheduleImageLabelsMatchRenderer`
+  reads `schedule.js` and `global.js` and fails on any drift, including the computed `vs.N`
+  and `colour.N` keys. Adding a drawn string means adding it in both places.
+- **A picture never draws a short code, in any language** (owner, 2026-12-02). A name
+  that does not fit first **widens the layout** (each renderer measures every string
+  before laying out: week columns grow from 230 up to 290px, the Day Card from 600 up to
+  720px), then **shrinks** (`setFittedFont`, down to 75% of its size); `fillText`'s
+  `maxWidth` condenses anything past that. Use `setFittedFont` and `imageEventName` for
+  any new drawn string, never a full/short pair. The page grid and the text export keep
+  their short codes; this rule is about the pictures.
+- **Placeholders must match.** `{x}` in a label is filled by the renderer; a value whose
+  placeholder set differs from its English is refused (`checkPlaceholders`), so a
+  translated `Lv.` cannot silently drop `{level}`.
+- **Language codes are canonical** (`canonicalLangTag`): the base subtag, except Chinese,
+  which keeps `zh-CN` / `zh-TW` apart. English and right-to-left languages are refused
+  (`imageLangTag`). The column layout pins names left and times right, and RTL has not
+  been designed.
+- **What migration 092 seeds**, for the game's 15 left-to-right languages, all
+  `ON CONFLICT DO NOTHING`. Public text says these names are "sourced from the game" and
+  nothing about how they were obtained.
+  - **System types** the game names (MG, ZS, Sky Predator, Large Sandworm, Desert Storm),
+    matched on short name **and** English name, so a renamed type gets none.
+  - **VS day titles**, from the game.
+  - **Every name the app ships**: the default server events and everything a Season Hub
+    template creates when pushed (server events by their template `label`, types by
+    `type_name`), plus types the game names exactly (Capitol Conquest, Warzone Duel, …).
+    The game's own name when it has one (confirmed). Otherwise the name is built from
+    the game's own words, like "Exclusive Weapon: Adam (Missile)", or "Copper War" →
+    the game's "Copper Conquest", with our words only for the joins ("begins", "(14
+    days)"). Those are drafts, since the assembly is ours. All are matched on the
+    trimmed English name. **A new template event or default name needs its row added
+    here too.** Three template labels have no clean game words and are left for an
+    officer: "Faction Duel — Capitol clash", "Faction Duel — Invasion Right Contest",
+    "Season Settlement".
+  - **The app's own labels**, written by us. Colours, "Group", `Lv.`, ST and the task
+    force are confirmed; the sentence-like ones are drafts. The group colours are ours
+    on purpose: in the game's text "Blue" and "Green" are rarity words.
+  Anything else (an alliance's own type or server-event names) is typed, imported or
+  machine-drafted.
+- **Machine drafts go through `POST /api/translate/batch`**, never a loop over
+  `/api/translate`. That endpoint allows 20 calls per user per minute, one string each.
+  The batch endpoint takes up to 128 strings and 5000 characters in total, uses one
+  rate-limit token, runs one budget check on the summed misses, and makes one upstream
+  call. Labels and names are sent with `source: "en"` (too short to detect); notes are
+  sent without, as prose.
 
 ### The announcement selects server-side
 

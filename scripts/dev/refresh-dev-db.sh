@@ -7,8 +7,8 @@
 #   1. Online-snapshots the prod SQLite DB over SSH (no prod downtime) and pulls it down.
 #   2. (optional) Tars prod ./uploads and ./data/ocr-archive and pulls them down.
 #   3. Stops the dev container.
-#   4. Backs up dev's `credentials` table (AES-GCM encrypted external API keys) and dev's
-#      scheduled-retrieval toggles.
+#   4. Backs up dev's `credentials` table (AES-GCM encrypted external API keys), dev's
+#      scheduled-retrieval toggles and dev's external-service settings.
 #   5. Replaces dev's DB with the prod snapshot; restores both of those over prod's values.
 #   6. Mirrors the prod files into dev (so the DB's file references resolve).
 #   7. Starts dev (the app runs `goose up` migrations on boot).
@@ -35,6 +35,23 @@
 #     a refresh keeps it on. The normal dev value is off, so the normal result is off.
 #   - Only the on/off flags are preserved. The tuning values (hour, interval, enrich max age)
 #     come from prod, so a dev run you *do* enable exercises prod's real cadence.
+#
+# External-service model:
+#   - The settings that say WHICH external services this environment talks to are preserved
+#     from dev too (ENV_COLS below): the OCR backend and worker URL, the OCR archive
+#     destination and bucket, and the translation backend and its monthly character cap.
+#     Copied from prod, they point dev at PRODUCTION's OCR service (its instance slots and
+#     Vision quota), PRODUCTION's archive bucket and PRODUCTION's translation budget the
+#     moment anyone gives dev a service-account key — with nothing to say it is happening.
+#   - A value that cannot be read (an old dev DB, no settings row) resolves to the safe
+#     default listed in ENV_COLS — no worker URL, no archive, on-device translation — never
+#     to prod's value. With no worker URL the OCR pipeline reports itself not ready.
+#   - The restore SQL is written by SQLite's own quote(), never by shell interpolation:
+#     the URL and the bucket are free text.
+#   - OCR_BACKEND_MODE in dev's .env still wins at startup (reconcileOCRBackendFromEnv).
+#   - Not preserved, and harmless: translation_cache comes from prod, and its char_count is
+#     the monthly spend ledger, so dev's month starts with prod's spend counted against
+#     dev's cap. That errs towards refusing a translation, never towards spending.
 #
 # Requirements: docker + ssh + scp locally; docker on the prod host. All SQLite/tar/file work
 # runs inside a throwaway alpine container as root, so neither host needs sqlite3 installed and
@@ -139,8 +156,27 @@ pull_from_prod "apk add -q --no-cache sqlite && sqlite3 /proj/data/$DB_NAME \".b
 log "Stopping dev service '$DEV_SERVICE'…"
 ( cd "$DEV_DIR" && docker compose stop "$DEV_SERVICE" )
 
-# ─── 4+5. Back up dev credentials + scheduler flags, swap DB, restore them (root, via /work) ─
-log "Backing up dev credentials + scheduler flags, swapping DB, restoring them…"
+# ─── 4+5. Back up dev credentials + scheduler flags + service settings, swap DB, restore ─
+# The external-service columns and their safe defaults (see "External-service model").
+# The defaults are SQL literals. For each column two files go to $WORK: a read that makes
+# SQLite write the restoring UPDATE itself, and the UPDATE to fall back on.
+ENV_COLS=(
+  "ocr_backend_mode|'cloud'"
+  "cv_worker_url|''"
+  "ocr_archive_mode|'none'"
+  "ocr_archive_bucket|''"
+  "translation_backend_mode|'ondevice'"
+  "translation_monthly_char_cap|400000"
+)
+ENV_COL_NAMES=""
+for spec in "${ENV_COLS[@]}"; do
+  col="${spec%%|*}"; def="${spec#*|}"
+  printf "SELECT 'UPDATE settings SET %s = ' || quote(%s) || ' WHERE id = 1;' FROM settings WHERE id = 1;\n" \
+    "$col" "$col" > "$WORK/envread_$col.sql"
+  printf "UPDATE settings SET %s = %s WHERE id = 1;\n" "$col" "$def" > "$WORK/envdef_$col.sql"
+  ENV_COL_NAMES="$ENV_COL_NAMES $col"
+done
+log "Backing up dev credentials + scheduler flags + service settings, swapping DB, restoring them…"
 docker run --rm -v "$DEV_DIR/data":/data -v "$WORK":/work "$IMG" sh -c '
   set -e
   apk add -q --no-cache sqlite
@@ -157,6 +193,12 @@ docker run --rm -v "$DEV_DIR/data":/data -v "$WORK":/work "$IMG" sh -c '
     echo "UPDATE settings SET $col = $val WHERE id = 1;" >> /work/dev_schedule.sql
   done
 
+  # External-service settings: keep DEVs (see "External-service model" above). Read one
+  # column at a time, so a column dev lacks falls back on its own default and no other.
+  for col in '"$ENV_COL_NAMES"'; do
+    line=$(sqlite3 "$DB" < /work/envread_$col.sql 2>/dev/null) || line=
+    if [ -n "$line" ]; then echo "$line"; else cat /work/envdef_$col.sql; fi >> /work/dev_env.sql
+  done
   rm -f "$DB" "$DB"-wal "$DB"-shm
   cp /work/prod_snapshot.db "$DB"
   sqlite3 "$DB" "DROP TABLE IF EXISTS credentials;"
@@ -166,6 +208,9 @@ docker run --rm -v "$DEV_DIR/data":/data -v "$WORK":/work "$IMG" sh -c '
   if [ -s /work/dev_schedule.sql ]; then
     sqlite3 "$DB" < /work/dev_schedule.sql 2>/dev/null || true
   fi
+  # Every line is applied even if one fails (sqlite3 does not stop on an error without
+  # -bail): a column prods snapshot lacks is created by goose on boot at its default.
+  sqlite3 "$DB" < /work/dev_env.sql 2>/dev/null || true
   chown '"$APP_UID"':'"$APP_UID"' "$DB"
 '
 
@@ -182,10 +227,13 @@ log "Recent migration / startup lines:"
 
 cat <<EOF
 
-✓ Dev refreshed from prod. Preserved: dev .env secrets + dev credentials + dev scheduler flags.
+✓ Dev refreshed from prod. Preserved: dev .env secrets + dev credentials + dev scheduler flags
+  + dev's OCR, archive and translation settings.
   Pulled: prod DB$([ "$SYNC_UPLOADS" = 1 ] && echo " + uploads")$([ "$SYNC_OCR_ARCHIVE" = 1 ] && echo " + ocr-archive").
   • OCR/Vision uses dev's restored credentials; add a dev key in Settings if dev had none.
   • Scheduled LastRank/NAP/prospect retrieval kept dev's on/off values, so dev won't start
     re-fetching prod's roster or refilling the review queue. Re-enable in Settings to test it.
+  • OCR worker, OCR archive and translation backend kept dev's values, so a key added to dev
+    never reaches prod's OCR service, archive bucket or translation budget.
   • goose only migrates up — keep this checkout at/ahead of prod's schema (your normal case).
 EOF
