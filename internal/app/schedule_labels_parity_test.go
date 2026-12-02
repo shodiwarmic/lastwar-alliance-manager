@@ -15,8 +15,8 @@ import (
 // picture never draws, or the picture draws words nobody can translate.
 //
 // Two families are looked up with computed keys and checked against their sources:
-// vs.N / vs.N.short against VS_THEMES (global.js), colour.N against
-// STARRED_GROUP_NAMES (schedule.js).
+// vs.N against VS_THEMES' labels (global.js), colour.N against STARRED_GROUP_NAMES
+// (schedule.js). Short forms are never drawn on a picture, so none is catalogued.
 func TestScheduleImageLabelsMatchRenderer(t *testing.T) {
 	js, err := os.ReadFile("static/schedule.js")
 	if err != nil {
@@ -57,11 +57,10 @@ func TestScheduleImageLabelsMatchRenderer(t *testing.T) {
 		t.Fatalf("found %d VS_THEMES in global.js, want 7", len(themes))
 	}
 	for i, th := range themes {
-		for key, want := range map[string]string{"vs." + strconv.Itoa(i): th[1], "vs." + strconv.Itoa(i) + ".short": th[2]} {
-			used[key] = true
-			if catalogue[key] != want {
-				t.Errorf("label %q = %q, VS_THEMES says %q", key, catalogue[key], want)
-			}
+		key := "vs." + strconv.Itoa(i)
+		used[key] = true
+		if catalogue[key] != th[1] {
+			t.Errorf("label %q = %q, VS_THEMES says %q", key, catalogue[key], th[1])
 		}
 	}
 

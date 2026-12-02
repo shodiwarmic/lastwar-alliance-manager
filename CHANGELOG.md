@@ -21,13 +21,17 @@ Announce.
   managers list the alliance's extra languages and keep the words the Week Image and Day Card are
   drawn in. Pick **Picture language** in the preview, or press **Download all languages** for one
   picture per language; the page warns past four pictures, which is what an in-game announcement
-  holds. The official names of the game's own events (Marshal's Guard, Zombie Siege, Sky Predator,
-  Large Sandworm, Desert Storm), sourced from the game, come built in for 15 languages. The rest
-  can be typed in, drafted by machine with **Fill in missing** and then checked, or exchanged as a
-  CSV that lists what is still untranslated. Anything not translated yet is drawn in English and
-  listed under the preview. Short codes such as MG stay in English. Day Card notes are
-  machine-translated as the picture is drawn, and can be corrected in the preview. Right-to-left
-  languages aren't supported on the pictures yet. English pictures are unchanged.
+  holds. Built in for 15 languages, sourced from the game: the official names of its own events
+  (Marshal's Guard, Zombie Siege, Sky Predator, Large Sandworm, Desert Storm), the VS day titles,
+  and the event and server-event names the Season Hub's templates create. The page's own words (dates, "All Day", the group colours, …) come built
+  in too. Your alliance's own event names can be typed in, drafted by machine with **Fill in
+  missing** and then checked, or exchanged as a CSV that lists what is still untranslated.
+  Anything not translated yet is drawn in English and listed under the preview. Day Card notes
+  are machine-translated as the picture is drawn, and can be corrected in the preview.
+  Right-to-left languages aren't supported on the pictures yet.
+- **Pictures show full names, never short codes.** In every language, English included, a name
+  that doesn't fit widens the picture a little and then shrinks its text, instead of turning
+  into "MG" or "DS TF B".
 - **Machine drafts no longer queue behind the rate limit.** A new batch translation path carries
   many strings in one request, within the same monthly character budget and per-user limit.
 - **One day picker for Day Card and Announce.** The two look-alike date controls became one. It

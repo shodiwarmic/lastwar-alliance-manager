@@ -206,34 +206,33 @@ func TestDemoDonationsDeriveCoherently(t *testing.T) {
 	}
 }
 
-// The demo writes its Spanish picture translations from its own package, which cannot
-// import scheduleImageLabels, so the English it records is a literal. It must be the
-// catalogue's, or the demo's Translations tab shows every label as "English changed".
-func TestDemoPictureTranslationsMatchCatalogue(t *testing.T) {
+// The demo's Spanish picture rows must belong to what they translate: the custom types it
+// adds, plus migration 092's seed, every source_text the English it was written for.
+func TestDemoPictureTranslationsMatchTheirSource(t *testing.T) {
 	setupDemoSeedTestDB(t)
-	rows, err := db.Query(`SELECT ref, source_text, value FROM schedule_translations WHERE lang = 'es' AND kind = 'label'`)
+	rows, err := db.Query(`SELECT kind, ref, source_text FROM schedule_translations WHERE lang = 'es'`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
-	n := 0
+	type rec struct{ kind, ref, src string }
+	var recs []rec
 	for rows.Next() {
-		var ref, src, value string
-		rows.Scan(&ref, &src, &value)
-		n++
-		en, ok := scheduleImageLabelEnglish(ref)
-		if !ok {
-			t.Errorf("demo label %q is not in the catalogue", ref)
-			continue
+		var r rec
+		rows.Scan(&r.kind, &r.ref, &r.src)
+		recs = append(recs, r)
+	}
+	rows.Close()
+	types := 0
+	for _, r := range recs {
+		src, ok, err := resolveTranslationSource(db, r.kind, r.ref)
+		if err != nil || !ok || src != r.src {
+			t.Errorf("%s %s: records %q, current English %q (%v)", r.kind, r.ref, r.src, src, err)
 		}
-		if src != en {
-			t.Errorf("demo label %q records English %q, catalogue says %q", ref, src, en)
-		}
-		if err := checkPlaceholders(en, value); err != nil {
-			t.Errorf("demo label %q: %v", ref, err)
+		if r.kind == "event_type" {
+			types++
 		}
 	}
-	if n == 0 {
-		t.Fatal("the demo seeds no Spanish labels")
+	if types < 7 {
+		t.Errorf("%d Spanish event-type names, want the 5 game names + the 2 demo types", types)
 	}
 }

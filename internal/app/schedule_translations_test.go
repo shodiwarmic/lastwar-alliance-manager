@@ -21,7 +21,44 @@ func TestScheduleTranslationSeed(t *testing.T) {
 	var n int
 	db.QueryRow(`SELECT COUNT(*) FROM schedule_translations WHERE kind = 'event_type' AND status = 'confirmed'`).Scan(&n)
 	if n != 75 {
-		t.Fatalf("seeded %d rows, want 75 (5 types x 15 languages)", n)
+		t.Fatalf("seeded %d event-type rows, want 75 (5 types x 15 languages)", n)
+	}
+	// Every label in every language: the VS titles from the game, the rest ours.
+	db.QueryRow(`SELECT COUNT(*) FROM schedule_translations WHERE kind = 'label'`).Scan(&n)
+	if want := len(scheduleImageLabels) * 15; n != want {
+		t.Errorf("seeded %d label rows, want %d (%d labels x 15 languages)", n, want, len(scheduleImageLabels))
+	}
+	// A fresh install's five default server events all carry the game's names.
+	var seRows, seEvents int
+	db.QueryRow(`SELECT COUNT(*) FROM schedule_translations WHERE kind = 'server_event'`).Scan(&seRows)
+	db.QueryRow(`SELECT COUNT(*) FROM server_events`).Scan(&seEvents)
+	if seRows != seEvents*15 {
+		t.Errorf("seeded %d server-event rows for %d server events, want 15 each", seRows, seEvents)
+	}
+	// Every seeded row names the English it translates, and keeps its placeholders.
+	rows, err := db.Query(`SELECT lang, kind, ref, value, source_text FROM schedule_translations`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type rec struct{ lang, kind, ref, value, src string }
+	var recs []rec
+	for rows.Next() {
+		var r rec
+		rows.Scan(&r.lang, &r.kind, &r.ref, &r.value, &r.src)
+		recs = append(recs, r)
+	}
+	rows.Close()
+	for _, r := range recs {
+		src, ok, err := resolveTranslationSource(db, r.kind, r.ref)
+		if err != nil || !ok || src != r.src {
+			t.Errorf("%s %s %s: records English %q, current %q", r.lang, r.kind, r.ref, r.src, src)
+		}
+		if err := checkPlaceholders(r.src, r.value); err != nil {
+			t.Errorf("%s %s %s = %q: %v", r.lang, r.kind, r.ref, r.value, err)
+		}
+		if _, err := imageLangTag(r.lang); err != nil {
+			t.Errorf("seeded language %q: %v", r.lang, err)
+		}
 	}
 	var ko string
 	db.QueryRow(`SELECT value FROM schedule_translations WHERE lang = 'ko' AND kind = 'event_type' AND ref = ?`,
@@ -42,6 +79,7 @@ func TestScheduleTranslationSeed(t *testing.T) {
 	}
 	db.Exec(`DELETE FROM schedule_translations`)
 	db.Exec(`UPDATE schedule_event_types SET name = 'Marshal Guard (ours)' WHERE short_name = 'MG'`)
+	// (The regexp takes the first seed statement: the event types.)
 	for i := 0; i < 2; i++ {
 		if _, err := db.Exec(seed); err != nil {
 			t.Fatal(err)
@@ -92,6 +130,9 @@ func TestScheduleTranslationsAPI(t *testing.T) {
 	setupMobileTestDB(t)
 	officer := sessionCookie(t, 2, "") // R4: manage_schedule
 	member := sessionCookie(t, 3, "")  // R3: view only
+	// Start from the event-type seed only, so the label and server-event rows below are
+	// the test's own.
+	db.Exec(`DELETE FROM schedule_translations WHERE kind IN ('label', 'server_event')`)
 	zs := strconv.Itoa(typeIDByShort(t, "ZS"))
 
 	// Languages: managers only; refused codes say why.
@@ -202,6 +243,9 @@ func TestScheduleTranslationsImport(t *testing.T) {
 	setupMobileTestDB(t)
 	officer := sessionCookie(t, 2, "")
 	putJSON(t, officer, "/api/schedule/translations/languages", map[string]any{"languages": []string{"ko"}})
+	// Start from the event-type seed only, so the label and server-event rows below are
+	// the test's own.
+	db.Exec(`DELETE FROM schedule_translations WHERE kind IN ('label', 'server_event')`)
 
 	code, out := importTranslationsCSV(t, officer, "\uFEFFlanguage,kind,ref,english,translation,status\n"+
 		"ko,label,all_day,All Day,종일,\n"+ // applied, confirmed

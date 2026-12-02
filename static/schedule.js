@@ -293,9 +293,9 @@ async function loadImageTranslations() {
 // store and falls back to the English — never a blank — recording what it fell back
 // on in `missing`, which the preview lists under the picture.
 //
-// Short codes (MG, ZS, a server event's short name) are never looked up: when a
-// translated name does not fit, the renderers draw the English code (owner,
-// 2026-12-01). VS-day short forms are words, so they are labels like any other.
+// Short codes (MG, ZS, a server event's short name) are never drawn on a picture, in
+// any language: a name that does not fit widens its column, then shrinks
+// (setFittedFont; owner, 2026-12-02).
 //
 // The label keys and their English are catalogued in scheduleImageLabels
 // (schedule_translations.go). Each X.t(key, English) call below must carry the
@@ -310,12 +310,7 @@ function imageContext(lang, notes) {
         missing.add(english);
         return english;
     };
-    // For a fallback drawn only when the full form does not fit (the VS-day short
-    // form): looked up, but not reported as missing, since it is usually not drawn.
-    const quiet = (kind, ref, english) => {
-        const e = !en && imgTransIndex[lang + '\0' + kind + '\0' + ref];
-        return e && e.value ? e.value : english;
-    };
+
     let dateFmt = null;
     if (!en) {
         try {
@@ -337,7 +332,7 @@ function imageContext(lang, notes) {
         vs(d) {
             const th = getVSTheme(d);
             const i = VS_THEMES.indexOf(th);
-            return { icon: th.icon, label: look('label', 'vs.' + i, th.label), short: quiet('label', 'vs.' + i + '.short', th.short) };
+            return { icon: th.icon, label: look('label', 'vs.' + i, th.label) };
         },
         group: g => X.t('group', '{colour} Group', { colour: look('label', 'colour.' + g, STARRED_GROUP_NAMES[g] || String(g)) }),
         serverList(g) {
@@ -351,7 +346,7 @@ function imageContext(lang, notes) {
         dsReg: () => X.t('ds_reg', '⚡ DS registration closes Thu 00:00 ST'),
         noEvents: () => X.t('no_events', 'No events scheduled'),
         shiny: (group, servers) => X.t('starred_shiny', '{group} shiny: {servers}', { group, servers }),
-        tf: (tf, full) => (full ? X.t('tf_full', 'Task Force {tf}', { tf }) : X.t('tf_short', 'TF {tf}', { tf })),
+        tf: tf => X.t('tf_full', 'Task Force {tf}', { tf }),
         // Notes: an officer's override when it was written for these exact notes, else
         // the machine translation prepared before drawing, else the English.
         note(evt) {
@@ -776,15 +771,23 @@ function isStormEvent(evt) {
 }
 
 function eventExportNames(evt, X = IMG_EN) {
-    const tfShort = evt.task_force ? ' ' + X.tf(evt.task_force, false) : '';
-    const tfFull = evt.task_force ? ' ' + X.tf(evt.task_force, true) : '';
+    const tfShort = evt.task_force ? ' TF ' + evt.task_force : '';
+    const tfFull = evt.task_force ? ' ' + X.tf(evt.task_force) : '';
     const name = X.typeName(evt);
     return {
         full:  evt.type_icon + ' ' + name + tfFull,
         mid:   evt.type_icon + ' ' + name + tfShort,
-        // The short code stays English in every language.
         short: evt.type_icon + ' ' + evt.type_short + tfShort,
     };
+}
+
+// The name a picture draws for an event: always the full one, never the short code
+// (see setFittedFont). A Desert Storm battle names its task force in full; anything
+// levelled carries its level.
+function imageEventName(evt, X = IMG_EN) {
+    if (isStormEvent(evt)) return eventExportNames(evt, X).full;
+    const lvl = evt.level != null ? ' ' + X.level(evt.level) : '';
+    return evt.type_icon + ' ' + X.typeName(evt) + lvl;
 }
 
 // ── Event CRUD ────────────────────────────────────────────────────────────────
@@ -1770,6 +1773,38 @@ function buildTextOutput() {
 
 // ── Canvas: Week Image ────────────────────────────────────────────────────────
 
+// ── Canvas: fitting text ──────────────────────────────────────────────────────
+//
+// A picture never swaps a name for its short code (owner, 2026-12-02): MG means
+// nothing to a member reading Korean, and not much more to one reading English. A
+// name that does not fit first widens its column, a little (each renderer measures
+// every string before it lays out, and grows up to a cap). Whatever still does not
+// fit is drawn smaller, down to three quarters of its size; fillText's maxWidth
+// condenses anything past even that.
+const CANVAS_FONT = 'Segoe UI, Tahoma, Verdana, sans-serif';
+const TEXT_MIN_SCALE = 0.75;
+
+function canvasFont(weight, px) {
+    return (weight ? weight + ' ' : '') + px + 'px ' + CANVAS_FONT;
+}
+
+// Sets ctx.font to weight/px, or to the size at which `text` fits maxW, never below
+// TEXT_MIN_SCALE of px. Text width scales linearly with font size, so one measurement
+// gives the size; it is rounded down to the half pixel.
+function setFittedFont(ctx, weight, px, text, maxW) {
+    ctx.font = canvasFont(weight, px);
+    const w = ctx.measureText(text).width;
+    if (w > maxW && w > 0) {
+        ctx.font = canvasFont(weight, Math.max(px * TEXT_MIN_SCALE, Math.floor(px * maxW / w * 2) / 2));
+    }
+}
+
+// The widest a string needs, in pixels, at its nominal size plus `extra` around it.
+function textNeed(mctx, weight, px, text, extra) {
+    mctx.font = canvasFont(weight, px);
+    return mctx.measureText(text).width + extra;
+}
+
 function drawWeekImage(X = IMG_EN) {
     lastDraw = { fn: drawWeekImage, args: [X] };
 
@@ -1785,7 +1820,9 @@ function drawWeekImage(X = IMG_EN) {
     const ROWS = numCols === 2
         ? [[0,1], [2,3], [4,5], [6]]
         : [[0,1,2,3], [4,5,6]];
-    const colW  = 230;
+    // Grown below, once the strings are known (see setFittedFont).
+    let colW    = 230;
+    const COL_MAX = 290;
     const padX  = 14;
     // The header grows by one line when starred missions are configured, so every
     // day card can carry its own group tag instead of the legend restating dates.
@@ -1798,7 +1835,34 @@ function drawWeekImage(X = IMG_EN) {
     // read on a phone, where a camera cutout eats into the top of a fullscreen
     // view — anything drawn hard against the edge loses a slice of itself.
     const edge  = 20;
-    const font  = 'Segoe UI, Tahoma, Verdana, sans-serif';
+    const font  = CANVAS_FONT;
+
+    // ── Column width: wide enough for this week's strings, up to COL_MAX ──
+    const mctx = document.createElement('canvas').getContext('2d');
+    const weekEvts = shareableEvents().filter(e => dates.includes(e.event_date));
+    // The time column fits the widest thing drawn in it: a time, or "All Day".
+    const timeW = Math.ceil(Math.max(
+        textNeed(mctx, '', 12, '00:00', 0),
+        weekEvts.some(e => e.all_day) ? textNeed(mctx, '', 12, X.allDay(), 0) : 0)) + 4;
+    let needW = colW;
+    dates.forEach(d => {
+        needW = Math.max(needW,
+            textNeed(mctx, 'bold', 15, X.date(d), 12),
+            textNeed(mctx, '', 11, X.vs(d).icon + ' ' + X.vs(d).label, 12));
+        const seDay = dayOfSeason(d);
+        if (seDay !== null && settings.current_season) {
+            needW = Math.max(needW, textNeed(mctx, '', 11, X.seasonDay(settings.current_season, seDay), 12));
+        }
+        const g = starredGroupOn(d);
+        if (g) needW = Math.max(needW, textNeed(mctx, 'bold', 11, STARRED_ICON + ' ' + X.group(g), 28));
+        serverEvents.filter(e => getServerEventOccurrencesInWeek(e, dates).has(d)).forEach(e => {
+            needW = Math.max(needW, textNeed(mctx, '600', 11, e.icon + ' ' + X.seName(e), 10));
+        });
+    });
+    weekEvts.forEach(e => {
+        needW = Math.max(needW, textNeed(mctx, '', 12, imageEventName(e, X), padX * 2 + timeW + 6));
+    });
+    colW = Math.min(COL_MAX, Math.ceil(needW));
 
     // Size rows by the busiest column
     let maxEvts = 0;
@@ -1872,11 +1936,6 @@ function drawWeekImage(X = IMG_EN) {
     ctx.fillStyle = pageBg;
     ctx.fillRect(0, 0, totalW, totalH);
 
-    // ── Helper: fit text (full → short) ────────────────────────────────────
-    function fitText(full, short, maxW) {
-        return ctx.measureText(full).width <= maxW ? full : short;
-    }
-
     // ── Draw one day column ────────────────────────────────────────────────
     function drawDayColumn(d, colIdx, rowIdx) {
         // Centre any row that has fewer columns than numCols
@@ -1903,7 +1962,6 @@ function drawWeekImage(X = IMG_EN) {
         ctx.fill();
         if (seBanners.length) {
             ctx.fillStyle = C.bannerText;
-            ctx.font = '600 11px ' + font;
             ctx.textAlign = 'center';
             // One server event per line — full name, dropping to the short name
             // only when that single event overflows the column. The block is
@@ -1912,8 +1970,9 @@ function drawWeekImage(X = IMG_EN) {
             const blockH  = seBanners.length * banLineH;
             let by = y + (banH - blockH) / 2 + banLineH - 4;
             seBanners.forEach(e => {
-                ctx.fillText(fitText(e.icon + ' ' + X.seName(e), e.icon + ' ' + e.short_name, bAvailW),
-                    x + colW / 2, by, bAvailW);
+                const name = e.icon + ' ' + X.seName(e);
+                setFittedFont(ctx, '600', 11, name, bAvailW);
+                ctx.fillText(name, x + colW / 2, by, bAvailW);
                 by += banLineH;
             });
         }
@@ -1929,7 +1988,7 @@ function drawWeekImage(X = IMG_EN) {
 
         // Date
         ctx.fillStyle = C.dateText;
-        ctx.font = 'bold 15px ' + font;
+        setFittedFont(ctx, 'bold', 15, X.date(d), colW - 12);
         ctx.textAlign = 'center';
         ctx.fillText(X.date(d), x + colW / 2, hdrY + 20, colW - 12);
 
@@ -1938,7 +1997,7 @@ function drawWeekImage(X = IMG_EN) {
         const hasSeasonInfo = seDay !== null && settings.current_season;
         if (hasSeasonInfo) {
             ctx.fillStyle = C.seasonText;
-            ctx.font = '11px ' + font;
+            setFittedFont(ctx, '', 11, X.seasonDay(settings.current_season, seDay), colW - 12);
             ctx.fillText(X.seasonDay(settings.current_season, seDay), x + colW / 2, hdrY + 36, colW - 12);
         }
 
@@ -1946,21 +2005,19 @@ function drawWeekImage(X = IMG_EN) {
         const grpToday = starredGroupOn(d);
         const vs = X.vs(d);
         ctx.fillStyle = 'rgba(255,255,255,0.80)';
-        ctx.font = '11px ' + font;
+        const vsText = vs.icon + ' ' + vs.label;
+        setFittedFont(ctx, '', 11, vsText, colW - 12);
         const vsBaseY = grpToday
             ? hdrY + (hasSeasonInfo ? 52 : 44)
             : (hasSeasonInfo ? hdrY + hdrH - 10 : hdrY + hdrH - 8);
-        ctx.fillText(
-            fitText(vs.icon + ' ' + vs.label, vs.icon + ' ' + vs.short, colW - 12),
-            x + colW / 2, vsBaseY, colW - 12
-        );
+        ctx.fillText(vsText, x + colW / 2, vsBaseY, colW - 12);
 
         if (grpToday) {
             // A white pill so the group reads as its colour on the accent header,
             // where coloured text alone is legible in one theme and muddy in the
             // other.
-            ctx.font = 'bold 11px ' + font;
             const tagText = STARRED_ICON + ' ' + X.group(grpToday);
+            setFittedFont(ctx, 'bold', 11, tagText, colW - 28);
             const tagW  = Math.min(ctx.measureText(tagText).width, colW - 28);
             const pillH = 16;
             const pillW = tagW + 16;
@@ -1985,35 +2042,23 @@ function drawWeekImage(X = IMG_EN) {
         // The day's events, Desert Storm battles among them (server order).
         const allImgEntries = shareableEvents().filter(e => e.event_date === d);
 
-        ctx.font = '12px ' + font;
-        const timeW      = Math.ceil(ctx.measureText('00:00').width) + 4;
         const nameAvailW = colW - padX * 2 - timeW - 6;
 
         let evtY = divY + rowH - 6;
         allImgEntries.forEach(entry => {
             ctx.font = '12px ' + font;
 
-            if (isStormEvent(entry)) {
-                // Desert Storm — amber styling, same row layout
-                const n = eventExportNames(entry, X);
-                ctx.fillStyle = C.stormText;
-                ctx.textAlign = 'left';
-                ctx.fillText(fitText(n.full, fitText(n.mid, n.short, nameAvailW), nameAvailW), x + padX, evtY, nameAvailW);
-                ctx.fillStyle = C.stormText;
-                ctx.textAlign = 'right';
-                ctx.fillText(entry.all_day ? X.allDay() : formatTime(entry.event_time), x + colW - padX, evtY);
-            } else {
-                // Regular event
-                ctx.fillStyle = C.evtName;
-                ctx.textAlign = 'left';
-                const lvl       = entry.level != null ? ' ' + X.level(entry.level) : '';
-                const nameFull  = entry.type_icon + ' ' + X.typeName(entry) + lvl;
-                const nameShort = entry.type_icon + ' ' + entry.type_short + lvl;
-                ctx.fillText(fitText(nameFull, nameShort, nameAvailW), x + padX, evtY, nameAvailW);
-                ctx.fillStyle = C.evtTime;
-                ctx.textAlign = 'right';
-                ctx.fillText(entry.all_day ? X.allDay() : formatTime(entry.event_time), x + colW - padX, evtY);
-            }
+            // Desert Storm battles in amber, everything else in the event colour.
+            const storm = isStormEvent(entry);
+            const name  = imageEventName(entry, X);
+            ctx.fillStyle = storm ? C.stormText : C.evtName;
+            ctx.textAlign = 'left';
+            setFittedFont(ctx, '', 12, name, nameAvailW);
+            ctx.fillText(name, x + padX, evtY, nameAvailW);
+            ctx.font = '12px ' + font;
+            ctx.fillStyle = storm ? C.stormText : C.evtTime;
+            ctx.textAlign = 'right';
+            ctx.fillText(entry.all_day ? X.allDay() : formatTime(entry.event_time), x + colW - padX, evtY);
 
             evtY += rowH;
         });
@@ -2085,7 +2130,22 @@ function drawDayCard(dateStr, X = IMG_EN) {
     const banH    = seBanners.length ? banRectH + 6 : 0;
     const evtRowH = 28;
     const noteLineH = 15;
-    const W = 600;
+    // ── Card width: 600, grown for this day's strings up to W_MAX ──────────
+    const W_MAX = 720;
+    const mctx = document.createElement('canvas').getContext('2d');
+    const subLine = [vs.icon + ' ' + vs.label]
+        .concat(seDay !== null && settings.current_season ? [X.seasonDay(settings.current_season, seDay)] : [])
+        .join('   ');
+    // The time column fits the widest thing drawn in it.
+    const dayTimeW = Math.ceil(Math.max(
+        textNeed(mctx, '', 13, X.timeST('00:00'), 0),
+        dayEvts.some(e => e.all_day) ? textNeed(mctx, '', 13, X.allDay(), 0) : 0)) + 8;
+    let needW = 600;
+    needW = Math.max(needW, textNeed(mctx, 'bold', 24, X.date(dateStr), pad * 2), textNeed(mctx, '', 13, subLine, pad * 2));
+    dayEvts.forEach(e => { needW = Math.max(needW, textNeed(mctx, '', 14, imageEventName(e, X), pad * 2 + dayTimeW + 8)); });
+    seBanners.forEach(e => { needW = Math.max(needW, textNeed(mctx, '600', 12, e.icon + ' ' + X.seName(e), pad * 2 + 10)); });
+    if (isDSRegMarkerDay(dateStr)) needW = Math.max(needW, textNeed(mctx, '600', 12, X.dsReg(), pad * 2));
+    const W = Math.min(W_MAX, Math.ceil(needW));
     const noteMaxW = W - pad * 2 - 20;
 
     // Temporary context to measure note line wrapping before drawing
@@ -2157,15 +2217,10 @@ function drawDayCard(dateStr, X = IMG_EN) {
     if (seDay !== null && settings.current_season) {
         subParts.push(X.seasonDay(settings.current_season, seDay));
     }
-    const vsAvailW = W - pad * 2;
-    const vsFull  = vs.icon + ' ' + vs.label;
-    const vsShort = vs.icon + ' ' + vs.short;
-    const vsText  = ctx.measureText(vsFull).width + (subParts.length ? ctx.measureText('   ' + subParts[0]).width : 0) <= vsAvailW
-        ? vsFull : vsShort;
-    if (subParts.length) subParts.unshift(vsText); else subParts.push(vsText);
+    subParts.unshift(vs.icon + ' ' + vs.label);
     ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    ctx.font = '13px ' + font;
-    ctx.fillText(subParts.join('   '), W / 2, 12 + 56);
+    setFittedFont(ctx, '', 13, subParts.join('   '), W - pad * 2);
+    ctx.fillText(subParts.join('   '), W / 2, 12 + 56, W - pad * 2);
 
     // ── Divider ────────────────────────────────────────────────────────────
     const divY = 12 + hdrH + 6;
@@ -2177,9 +2232,7 @@ function drawDayCard(dateStr, X = IMG_EN) {
     ctx.stroke();
 
     // ── Events ─────────────────────────────────────────────────────────────
-    ctx.font = '14px ' + font;
-    const timeColW   = Math.ceil(ctx.measureText('00:00 ST').width) + 8;
-    const nameAvailW = W - pad * 2 - timeColW - 8;
+    const nameAvailW = W - pad * 2 - dayTimeW - 8;
 
     let y = divY + 20;
 
@@ -2196,23 +2249,21 @@ function drawDayCard(dateStr, X = IMG_EN) {
 
         if (isStormEvent(entry)) {
             // Desert Storm — amber text, same row layout as regular events
-            const n = eventExportNames(entry, X);
+            const name = imageEventName(entry, X);
             ctx.fillStyle = C.stormText;
             ctx.textAlign = 'left';
-            const sLabel = ctx.measureText(n.full).width <= nameAvailW ? n.full
-                         : ctx.measureText(n.mid).width  <= nameAvailW ? n.mid : n.short;
-            ctx.fillText(sLabel, pad, y, nameAvailW);
+            setFittedFont(ctx, '', 14, name, nameAvailW);
+            ctx.fillText(name, pad, y, nameAvailW);
             ctx.font = '13px ' + font;
             ctx.textAlign = 'right';
             ctx.fillText(entry.all_day ? X.allDay() : X.timeST(formatTime(entry.event_time)), W - pad, y);
         } else {
             // Regular event
+            const name = imageEventName(entry, X);
             ctx.fillStyle = C.evtName;
             ctx.textAlign = 'left';
-            const lvl       = entry.level != null ? ' ' + X.level(entry.level) : '';
-            const nameFull  = entry.type_icon + ' ' + X.typeName(entry) + lvl;
-            const nameShort = entry.type_icon + ' ' + entry.type_short + lvl;
-            ctx.fillText(ctx.measureText(nameFull).width <= nameAvailW ? nameFull : nameShort, pad, y, nameAvailW);
+            setFittedFont(ctx, '', 14, name, nameAvailW);
+            ctx.fillText(name, pad, y, nameAvailW);
             ctx.fillStyle = C.evtTime;
             ctx.font = '13px ' + font;
             ctx.textAlign = 'right';
@@ -2238,7 +2289,7 @@ function drawDayCard(dateStr, X = IMG_EN) {
     // ── Desert Storm registration marker ───────────────────────────────────
     if (showRegMarker) {
         ctx.fillStyle = C.stormText;
-        ctx.font = '600 12px ' + font;
+        setFittedFont(ctx, '600', 12, X.dsReg(), W - pad * 2);
         ctx.textAlign = 'left';
         ctx.fillText(X.dsReg(), pad, y + 4, W - pad * 2);
         y += regMarkerH;
@@ -2261,16 +2312,14 @@ function drawDayCard(dateStr, X = IMG_EN) {
         roundRect(ctx, pad, y, W - pad * 2, banRectH, 5);
         ctx.fill();
         ctx.fillStyle = C.bannerText;
-        ctx.font = '600 12px ' + font;
         ctx.textAlign = 'center';
-        // One server event per line — full name, dropping to the short name
-        // only when that single event overflows the line width.
+        // One server event per line, always by its full name (see setFittedFont).
         const bAvailW = W - pad * 2 - 10;
         let by = y + 13;
         seBanners.forEach(e => {
-            const full  = e.icon + ' ' + X.seName(e);
-            const short = e.icon + ' ' + e.short_name;
-            ctx.fillText(ctx.measureText(full).width <= bAvailW ? full : short, W / 2, by, bAvailW);
+            const full = e.icon + ' ' + X.seName(e);
+            setFittedFont(ctx, '600', 12, full, bAvailW);
+            ctx.fillText(full, W / 2, by, bAvailW);
             by += banLineH;
         });
     }

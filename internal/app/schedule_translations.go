@@ -7,9 +7,9 @@
 //   - label: a fixed string of the renderers ("All Day", "Lv.{level}"). The English
 //     lives in scheduleImageLabels below AND as the fallback literal at each imgT(...)
 //     call in schedule.js; TestScheduleImageLabelsMatchRenderer keeps the two equal.
-//   - event_type / server_event: a row's full name. Short codes (MG, ZS) are NOT
-//     translated: they show only when a name does not fit, and then the English code
-//     is drawn (owner, 2026-12-01).
+//   - event_type / server_event: a row's full name. Short codes (MG, ZS) are never
+//     drawn on a picture: a name that does not fit widens the column a little, then
+//     shrinks its text (owner, 2026-12-02).
 //   - note: an officer's override of the machine translation of one event's notes.
 //
 // The server writes source_text (the English a value was translated from) on every
@@ -44,7 +44,6 @@ var scheduleImageLabels = []scheduleImageLabel{
 	{"season_day", "S{season} · D{day}"},
 	{"level", "Lv.{level}"},
 	{"tf_full", "Task Force {tf}"},
-	{"tf_short", "TF {tf}"},
 	{"time_st", "{time} ST"},
 	{"group", "{colour} Group"},
 	{"colour.1", "Blue"},
@@ -60,13 +59,6 @@ var scheduleImageLabels = []scheduleImageLabel{
 	{"vs.4", "Total Mobilization"},
 	{"vs.5", "Enemy Buster"},
 	{"vs.6", "Alliance Star"},
-	{"vs.0.short", "Radar"},
-	{"vs.1.short", "Expand"},
-	{"vs.2.short", "Science"},
-	{"vs.3.short", "Heroes"},
-	{"vs.4.short", "Mobilize"},
-	{"vs.5.short", "Enemy"},
-	{"vs.6.short", "Celebrate"},
 }
 
 func scheduleImageLabelEnglish(key string) (string, bool) {
