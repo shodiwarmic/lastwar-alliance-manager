@@ -37,6 +37,8 @@ Announce.
   OCR archive and translation settings, so a key added to dev can't reach production's services
   or budget.
 
+([#155](https://github.com/shodiwarmic/lastwar-alliance-manager/pull/155))
+
 ## v3.3.1 — 2026-11-08
 
 A bug fix: you can edit an event again after taking it off the main schedule.
