@@ -639,6 +639,7 @@ func buildRouter() *mux.Router {
 	// it needs no permission beyond being signed in. POST (not GET) so the CSRF
 	// middleware covers it and so the source text travels in a body rather than a URL.
 	router.HandleFunc("/api/translate", authMiddleware(translateText)).Methods("POST")
+	router.HandleFunc("/api/translate/batch", authMiddleware(translateBatch)).Methods("POST")
 	router.HandleFunc("/api/admin/credentials", demoBlock(authMiddleware(adminMiddleware(updateExternalCredentials)))).Methods("POST")
 	router.HandleFunc("/api/admin/credentials/{service}", demoBlock(authMiddleware(adminMiddleware(deleteExternalCredential)))).Methods("DELETE")
 
