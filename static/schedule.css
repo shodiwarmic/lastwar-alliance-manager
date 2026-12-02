@@ -596,3 +596,139 @@ span.flatpickr-weekday {
 .event-card.event-cancelled .event-card-time { text-decoration: line-through; opacity: 0.7; }
 .event-card-link { display: inline-flex; align-items: center; gap: 3px; font-size: 0.75rem; margin-top: 3px; }
 .event-planning-checks label { display: flex; align-items: flex-start; gap: 6px; font-weight: normal; margin-bottom: 4px; }
+
+/* ── Translations tab (private-docs 347) ─────────────────────────────────── */
+
+.img-lang-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.img-lang-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: var(--color-surface);
+}
+
+.img-lang-pos {
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+    min-width: 1.2em;
+    text-align: right;
+}
+
+.img-lang-name { font-weight: 600; }
+
+.img-lang-code {
+    font-size: 0.8rem;
+    color: var(--color-text-muted);
+}
+
+.img-lang-actions {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 2px;
+}
+
+.img-lang-add {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.img-lang-add .form-input { max-width: 260px; }
+
+.img-lang-warning {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: var(--color-warning-bg);
+    color: var(--color-warning);
+    font-size: 0.85rem;
+}
+
+.tr-kind-chips {
+    display: inline-flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.tr-lang-select { max-width: 220px; }
+
+.tr-table { min-width: 640px; }
+.tr-table .tr-input { width: 100%; min-width: 160px; }
+.tr-table .tr-english { white-space: normal; }
+.tr-table .tr-updated { font-size: 0.8rem; color: var(--color-text-muted); white-space: nowrap; }
+
+.tr-badge {
+    display: inline-block;
+    border-radius: 12px;
+    padding: 2px 10px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.tr-missing   { background: var(--color-card); color: var(--color-text-mid); }
+.tr-draft     { background: var(--color-warning-bg); color: var(--color-warning); }
+.tr-confirmed { background: var(--color-success-bg); color: var(--color-success); }
+.tr-stale     { background: var(--color-danger-bg); color: var(--color-danger); }
+
+.tr-confirm { margin-left: 6px; }
+
+/* Phones: one card per string. Five columns with an input cannot share 412px, and the
+   global frozen first column (styles.css, "Mobile: freeze the first column") would
+   pin "Kind" over the two columns that matter. The header stays as a row of sort
+   chips so click-to-sort still works. */
+@media (max-width: 680px) {
+    .tr-table { min-width: 0; }
+    .tr-table thead tr {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 6px;
+    }
+    .tr-table thead th {
+        position: static;
+        padding: 4px 10px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.16);
+        font-size: 0.78rem;
+    }
+    .tr-table tbody tr {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        grid-template-areas:
+            "kind    status"
+            "english english"
+            "input   input"
+            "updated updated";
+        gap: 4px 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--color-border);
+    }
+    .tr-table tbody td {
+        display: block;
+        padding: 0;
+        border: 0;
+        position: static;
+        background: transparent;
+    }
+    /* Beat the global frozen-column cell (.data-table td:first-child) on specificity. */
+    .tr-table tbody td:first-child,
+    .tr-table tbody tr:hover td:first-child,
+    .tr-table thead th:first-child { position: static; background: transparent; border-right: 0; }
+    .tr-table thead th:first-child { background: rgba(255, 255, 255, 0.16); }
+    .tr-table tbody td:nth-child(1) { grid-area: kind; font-size: 0.75rem; color: var(--color-text-muted); }
+    .tr-table tbody td:nth-child(2) { grid-area: english; font-weight: 600; }
+    .tr-table tbody td:nth-child(3) { grid-area: input; }
+    .tr-table tbody td:nth-child(4) { grid-area: status; text-align: right; }
+    .tr-table tbody td:nth-child(5) { grid-area: updated; }
+    .tr-table .tr-input { min-width: 0; }
+}

@@ -8,6 +8,7 @@
 
 {{define "head_tags"}}
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+<link rel="stylesheet" href="{{asset "/table-utils.css"}}">
 <link rel="stylesheet" href="{{asset "/schedule.css"}}">
 {{end}}
 
@@ -20,6 +21,7 @@
         <button class="tab-btn" data-tab="server-events"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-world"/></svg> Server Events</button>
         <button class="tab-btn" data-tab="event-types"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-tag"/></svg> Event Types</button>
         {{if .Permissions.ManageSchedule}}
+        <button class="tab-btn" data-tab="translations"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-language"/></svg> Translations</button>
         <button class="tab-btn" data-tab="settings"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-settings"/></svg> Settings</button>
         {{end}}
     </div>
@@ -117,6 +119,67 @@
             <p class="empty-state">Loading…</p>
         </div>
     </div>
+
+    <!-- ── Tab: Translations (private-docs 347) ──────────────────────────── -->
+    {{if .Permissions.ManageSchedule}}
+    <div id="tab-translations" class="tab-content">
+        <div class="panel-header">
+            <h3 class="icon-heading"><svg width="16" height="16" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-language"/></svg> Picture Translations</h3>
+        </div>
+        <p class="help-text">The game translates chat and announcement text by itself, but not the words
+            inside a picture. Add the alliance's languages here and the Week Image and Day Card can be
+            downloaded in each of them. Short codes (MG, ZS) stay in English; anything not translated
+            yet is drawn in English.</p>
+
+        <div class="form-section">
+            <h4>Languages</h4>
+            <!-- translate="no": language names and codes are identifiers here. -->
+            <div id="img-lang-list" class="img-lang-list" translate="no"></div>
+            <div class="img-lang-add">
+                <input type="text" id="img-lang-add" class="form-input" placeholder="Language code, e.g. es, pt, ko" maxlength="10" autocomplete="off">
+                <button class="btn btn-secondary btn-sm" id="btn-img-lang-add"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-plus"/></svg> Add</button>
+            </div>
+            <p id="img-lang-warning" class="img-lang-warning hidden"></p>
+            <p class="help-text">Right-to-left languages (Arabic and others) aren't supported on the pictures yet.</p>
+        </div>
+
+        <div id="tr-editor" class="form-section hidden">
+            <div class="tab-toolbar">
+                <select id="tr-lang" class="form-input tr-lang-select" aria-label="Language to edit" translate="no"></select>
+                <span id="tr-kind-chips" class="tr-kind-chips">
+                    <button class="filter-chip active" data-kind="all">All</button>
+                    <button class="filter-chip" data-kind="label">Labels</button>
+                    <button class="filter-chip" data-kind="event_type">Event types</button>
+                    <button class="filter-chip" data-kind="server_event">Server events</button>
+                </span>
+            </div>
+            <div class="tab-toolbar">
+                <button class="btn btn-secondary btn-sm" id="btn-tr-fill"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-robot"/></svg> Fill in missing</button>
+                <button class="btn btn-secondary btn-sm" id="btn-tr-export"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-download"/></svg> Export CSV</button>
+                <button class="btn btn-secondary btn-sm" id="btn-tr-import"><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-upload"/></svg> Import CSV</button>
+                <input type="file" id="tr-import-file" accept=".csv,text/csv" hidden>
+                <button class="btn btn-primary btn-sm" id="btn-tr-save" disabled><svg width="14" height="14" aria-hidden="true" class="svg-icon"><use href="/icons.svg#icon-device-floppy"/></svg><span> Save changes</span></button>
+            </div>
+            <p id="tr-fill-help" class="help-text"></p>
+            <p id="tr-counts" class="help-text"></p>
+            <p id="tr-import-status" class="help-text"></p>
+            <!-- translate="no": the browser's page translator would rewrite the English
+                 column, and an officer would then translate a translation. -->
+            <div class="table-scroll">
+                <table id="tr-table" class="data-table sortable-table tr-table" translate="no">
+                    <thead><tr>
+                        <th data-sort="kind">Kind</th>
+                        <th data-sort="english">English</th>
+                        <th data-sort="translation">Translation</th>
+                        <th data-sort="status">Status</th>
+                        <th data-sort="updated">Updated</th>
+                    </tr></thead>
+                    <tbody id="tr-rows"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {{end}}
 
     <!-- ── Tab: Settings ─────────────────────────────────────────────────── -->
     {{if .Permissions.ManageSchedule}}
@@ -252,7 +315,9 @@
      model: the announcement fills some variables in and prompts for the rest. -->
 <script src="{{asset "/mail.js"}}"></script>
 <script src="{{asset "/tabs.js"}}"></script>
+<script src="{{asset "/table-utils.js"}}"></script>
 <script src="{{asset "/schedule.js"}}"></script>
+{{if .Permissions.ManageSchedule}}<script src="{{asset "/schedule-translations.js"}}"></script>{{end}}
 {{end}}
 
 {{define "modals"}}

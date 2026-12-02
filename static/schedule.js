@@ -265,6 +265,28 @@ async function loadWeek() {
     renderWeek(dates);
 }
 
+// ── Picture translations (private-docs 347) ──────────────────────────────────
+//
+// The GET /api/schedule/translations payload: the alliance's extra picture languages,
+// the label catalogue, and every stored entry. Read by the canvas renderers and by the
+// Translations tab (schedule-translations.js). A failed load leaves pictures in English.
+
+let imgTrans = { languages: [], labels: [], entries: [] };
+let imgTransIndex = {};   // "lang\0kind\0ref" -> entry
+
+async function loadImageTranslations() {
+    try {
+        const res = await fetch('/api/schedule/translations');
+        if (!res.ok) throw new Error('fetch failed');
+        imgTrans = await res.json();
+    } catch (err) {
+        console.error('loadImageTranslations:', err);
+        imgTrans = { languages: [], labels: [], entries: [] };
+    }
+    imgTransIndex = {};
+    (imgTrans.entries || []).forEach(e => { imgTransIndex[e.lang + '\0' + e.kind + '\0' + e.ref] = e; });
+}
+
 // ── Starred missions ──────────────────────────────────────────────────────────
 //
 // `days` is a date → group map computed by the SERVER. The three-day residue is
@@ -2204,9 +2226,10 @@ async function init() {
     }
 
     currentWeekStart = currentGameMonday();
-    await loadWeek();
+    await Promise.all([loadWeek(), loadImageTranslations()]);
 
     bindEvents();
+    if (CAN_MANAGE && window.ScheduleTranslationsTab) window.ScheduleTranslationsTab.init();
 }
 
 // ── Event binding ─────────────────────────────────────────────────────────────

@@ -704,6 +704,14 @@ func buildRouter() *mux.Router {
 	// Starred missions. The calendar's read is view_schedule; configuring the
 	// sector and correcting an opening date is manage_settings, the same gate as
 	// the sweep job that fills the table.
+	// Schedule images in other languages (private-docs 347). Reads are view_schedule:
+	// anyone who can download an image needs them.
+	router.HandleFunc("/api/schedule/translations", authMiddleware(requirePermission("view_schedule", getScheduleTranslations))).Methods("GET")
+	router.HandleFunc("/api/schedule/translations", authMiddleware(requirePermission("manage_schedule", putScheduleTranslations))).Methods("PUT")
+	router.HandleFunc("/api/schedule/translations/languages", authMiddleware(requirePermission("manage_schedule", putScheduleImageLanguages))).Methods("PUT")
+	router.HandleFunc("/api/schedule/translations/export", authMiddleware(requirePermission("view_schedule", exportScheduleTranslations))).Methods("GET")
+	router.HandleFunc("/api/schedule/translations/import", authMiddleware(requirePermission("manage_schedule", importScheduleTranslations))).Methods("POST")
+
 	router.HandleFunc("/api/schedule/starred", authMiddleware(requirePermission("view_schedule", getStarredSchedule))).Methods("GET")
 	router.HandleFunc("/api/starred/servers", authMiddleware(requirePermission("manage_settings", getStarredServers))).Methods("GET")
 	router.HandleFunc("/api/starred/servers/{id:[0-9]+}", authMiddleware(requirePermission("manage_settings", updateStarredServer))).Methods("PUT")
