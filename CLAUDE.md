@@ -1189,7 +1189,9 @@ recording the fallback for the preview's "Shown in English" line.
     here too.** Three template labels have no clean game words and are left for an
     officer: "Faction Duel — Capitol clash", "Faction Duel — Invasion Right Contest",
     "Season Settlement".
-  - **The app's own labels**, written by us. Colours, "Group", `Lv.`, ST and the task
+  - **The level prefix**, from the game (`Nvl. {level}`, `{level}레벨`, …). It is not "Lv."
+    everywhere, so never assume a game abbreviation carries over unchanged.
+  - **The app's own labels**, written by us. Colours, "Group", ST and the task
     force are confirmed; the sentence-like ones are drafts. The group colours are ours
     on purpose: in the game's text "Blue" and "Green" are rarity words.
   Anything else (an alliance's own type or server-event names) is typed, imported or

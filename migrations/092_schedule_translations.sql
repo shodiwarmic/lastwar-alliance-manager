@@ -136,7 +136,8 @@ JOIN schedule_event_types t
 WHERE 1
 ON CONFLICT (lang, kind, ref) DO NOTHING;
 
--- The VS days' titles, sourced from the game, and the app's own labels, written by us:
+-- The VS days' titles and the level prefix ("Nvl. 10", "10레벨"), sourced from the game, and
+-- the app's other labels, written by us:
 -- for every language the event names above cover. Labels a translator should check
 -- are seeded as drafts.
 WITH seed(lang, ref, value, status, english) AS (VALUES
@@ -290,21 +291,21 @@ WITH seed(lang, ref, value, status, english) AS (VALUES
     ('ja', 'season_day', 'S{season}・{day}日目', 'draft', 'S{season} · D{day}'),
     ('zh-CN', 'season_day', 'S{season} · 第{day}天', 'draft', 'S{season} · D{day}'),
     ('zh-TW', 'season_day', 'S{season} · 第{day}天', 'draft', 'S{season} · D{day}'),
-    ('es', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('pt', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('ko', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
+    ('es', 'level', 'Nvl. {level}', 'confirmed', 'Lv.{level}'),
+    ('pt', 'level', 'Nv. {level}', 'confirmed', 'Lv.{level}'),
+    ('ko', 'level', '{level}레벨', 'confirmed', 'Lv.{level}'),
     ('de', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('fr', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
+    ('fr', 'level', 'Niv.{level}', 'confirmed', 'Lv.{level}'),
     ('it', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('pl', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('ru', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('tr', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
+    ('pl', 'level', 'Poz. {level}', 'confirmed', 'Lv.{level}'),
+    ('ru', 'level', '{level} ур.', 'confirmed', 'Lv.{level}'),
+    ('tr', 'level', 'Sv.{level}', 'confirmed', 'Lv.{level}'),
     ('id', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
     ('vi', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
     ('th', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
     ('ja', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('zh-CN', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
-    ('zh-TW', 'level', 'Lv.{level}', 'confirmed', 'Lv.{level}'),
+    ('zh-CN', 'level', '等级{level}', 'confirmed', 'Lv.{level}'),
+    ('zh-TW', 'level', '等級{level}', 'confirmed', 'Lv.{level}'),
     ('es', 'tf_full', 'Fuerza Especial {tf}', 'confirmed', 'Task Force {tf}'),
     ('pt', 'tf_full', 'Força-Tarefa {tf}', 'confirmed', 'Task Force {tf}'),
     ('ko', 'tf_full', '분대 {tf}', 'confirmed', 'Task Force {tf}'),
