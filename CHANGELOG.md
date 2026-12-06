@@ -9,7 +9,7 @@ needs only a new image, while a **major** changes something outside the image. F
 `./scripts/manage.sh update` takes either kind; before it, a major needed a terminal run of
 `scripts/update.sh`.
 
-## v3.4.0 — 2026-12-02
+## v3.4.0 — 2026-12-06
 
 **Schedule pictures in the alliance's other languages**, and one day picker for the Day Card and
 Announce.
