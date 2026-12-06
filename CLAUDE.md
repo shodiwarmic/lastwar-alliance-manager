@@ -1165,6 +1165,10 @@ recording the fallback for the preview's "Shown in English" line.
   `maxWidth` condenses anything past that. Use `setFittedFont` and `imageEventName` for
   any new drawn string, never a full/short pair. The page grid and the text export keep
   their short codes; this rule is about the pictures.
+- **Times on a picture carry no "ST"** (owner, 2026-12-06). The game never abbreviates
+  server time, so each picture ends with one footnote, `server_time_note` ("All dates and
+  times are in server time"), built from the game's own "Server Time" wording in each
+  language. The page and the text export keep "ST".
 - **Placeholders must match.** `{x}` in a label is filled by the renderer; a value whose
   placeholder set differs from its English is refused (`checkPlaceholders`), so a
   translated `Lv.` cannot silently drop `{level}`.

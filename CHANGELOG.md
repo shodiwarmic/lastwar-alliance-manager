@@ -31,7 +31,8 @@ Announce.
   Right-to-left languages aren't supported on the pictures yet.
 - **Pictures show full names, never short codes.** In every language, English included, a name
   that doesn't fit widens the picture a little and then shrinks its text, instead of turning
-  into "MG" or "DS TF B".
+  into "MG" or "DS TF B". Times on the pictures drop "ST"; a footnote says all dates and times are server
+  time, in the picture's language.
 - **Machine drafts no longer queue behind the rate limit.** A new batch translation path carries
   many strings in one request, within the same monthly character budget and per-user limit.
 - **One day picker for Day Card and Announce.** The two look-alike date controls became one. It

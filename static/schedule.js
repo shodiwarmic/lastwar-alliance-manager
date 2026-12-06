@@ -372,9 +372,10 @@ function imageContext(lang, notes) {
         },
         level: lvl => X.t('level', 'Lv.{level}', { level: lvl }),
         allDay: () => X.t('all_day', 'All Day'),
-        timeST: tm => X.t('time_st', '{time} ST', { time: tm }),
+        // Times carry no suffix on a picture: one footnote says they are server time.
+        serverTimeNote: () => X.t('server_time_note', 'All dates and times are in server time'),
         seasonDay: (season, day) => X.t('season_day', 'S{season} · D{day}', { season, day }),
-        dsReg: () => X.t('ds_reg', '⚡ DS registration closes Thu 00:00 ST'),
+        dsReg: () => X.t('ds_reg', '⚡ DS registration closes Thu 00:00'),
         noEvents: () => X.t('no_events', 'No events scheduled'),
         shiny: (group, servers) => X.t('starred_shiny', '{group} shiny: {servers}', { group, servers }),
         tf: tf => X.t('tf_full', 'Task Force {tf}', { tf }),
@@ -1956,7 +1957,10 @@ function drawWeekImage(X = IMG_EN) {
         : 0;
 
     const gridH  = ROWS.length * colH + (ROWS.length - 1) * rowGap;
-    const totalH = edge + gridH + (legendH ? rowGap + legendH : 0) + edge;
+    // One footnote line under everything: every date and time is server time
+    // (owner, 2026-12-06), instead of an "ST" after each time.
+    const footH = 20;
+    const totalH = edge + gridH + (legendH ? rowGap + legendH : 0) + footH + edge;
 
     const canvas = document.getElementById('schedule-canvas');
     canvas.width  = totalW;
@@ -2140,6 +2144,17 @@ function drawWeekImage(X = IMG_EN) {
             boxY += boxH + legendBoxGap;
         });
     }
+
+    drawServerTimeNote(ctx, X, totalW / 2, totalH - edge - 4, totalW - edge * 2, C);
+}
+
+// The picture's footnote: dates and times are server time. Small and muted, centred.
+function drawServerTimeNote(ctx, X, cx, baseline, maxW, C) {
+    const note = X.serverTimeNote();
+    ctx.fillStyle = C.evtTime;
+    ctx.textAlign = 'center';
+    setFittedFont(ctx, 'italic', 11, note, maxW);
+    ctx.fillText(note, cx, baseline, maxW);
 }
 
 // ── Canvas: Day Card ──────────────────────────────────────────────────────────
@@ -2173,7 +2188,7 @@ function drawDayCard(dateStr, X = IMG_EN) {
         .join('   ');
     // The time column fits the widest thing drawn in it.
     const dayTimeW = Math.ceil(Math.max(
-        textNeed(mctx, '', 13, X.timeST('00:00'), 0),
+        textNeed(mctx, '', 13, '00:00', 0),
         dayEvts.some(e => e.all_day) ? textNeed(mctx, '', 13, X.allDay(), 0) : 0)) + 8;
     let needW = 600;
     needW = Math.max(needW, textNeed(mctx, 'bold', 24, X.date(dateStr), pad * 2), textNeed(mctx, '', 13, subLine, pad * 2));
@@ -2210,7 +2225,8 @@ function drawDayCard(dateStr, X = IMG_EN) {
     const showRegMarker = isDSRegMarkerDay(dateStr);
     const regMarkerH = showRegMarker ? noteLineH + 10 : 0;
 
-    const H = 16 + hdrH + 12 + eventsH + starredH + regMarkerH + banH + 24;
+    const noteH = 20;   // the server-time footnote
+    const H = 16 + hdrH + 12 + eventsH + starredH + regMarkerH + banH + noteH + 24;
     const canvas = document.getElementById('schedule-canvas');
     canvas.width  = W;
     canvas.height = Math.max(H, 220);
@@ -2291,7 +2307,7 @@ function drawDayCard(dateStr, X = IMG_EN) {
             ctx.fillText(name, pad, y, nameAvailW);
             ctx.font = '13px ' + font;
             ctx.textAlign = 'right';
-            ctx.fillText(entry.all_day ? X.allDay() : X.timeST(formatTime(entry.event_time)), W - pad, y);
+            ctx.fillText(entry.all_day ? X.allDay() : formatTime(entry.event_time), W - pad, y);
         } else {
             // Regular event
             const name = imageEventName(entry, X);
@@ -2302,7 +2318,7 @@ function drawDayCard(dateStr, X = IMG_EN) {
             ctx.fillStyle = C.evtTime;
             ctx.font = '13px ' + font;
             ctx.textAlign = 'right';
-            ctx.fillText(entry.all_day ? X.allDay() : X.timeST(formatTime(entry.event_time)), W - pad, y);
+            ctx.fillText(entry.all_day ? X.allDay() : formatTime(entry.event_time), W - pad, y);
 
             if (entry.notes) {
                 y += evtRowH;
@@ -2358,6 +2374,8 @@ function drawDayCard(dateStr, X = IMG_EN) {
             by += banLineH;
         });
     }
+
+    drawServerTimeNote(ctx, X, W / 2, canvas.height - 24, W - pad * 2, C);
 }
 
 // ── Canvas helper: rounded rect ───────────────────────────────────────────────
