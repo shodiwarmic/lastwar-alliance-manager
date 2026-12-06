@@ -285,6 +285,37 @@ async function loadImageTranslations() {
     }
     imgTransIndex = {};
     (imgTrans.entries || []).forEach(e => { imgTransIndex[e.lang + '\0' + e.kind + '\0' + e.ref] = e; });
+    // The type and server-event lists flag what the pictures would draw in English.
+    if (eventTypes.length) renderEventTypes();
+    if (serverEvents.length) renderServerEvents();
+}
+
+// The picture languages a name has no usable translation in: none stored, or one
+// made for English the name no longer has.
+function missingPictureLangs(kind, ref, english) {
+    return (imgTrans.languages || []).filter(lang => {
+        const e = imgTransIndex[lang + '\0' + kind + '\0' + ref];
+        return !e || !e.value || e.source_text !== (english || '').trim();
+    });
+}
+
+// Managers only: a small translation icon after a name the pictures would draw in
+// English in some language. The tooltip says which; a click opens the Translations tab.
+function pictureTranslationFlag(kind, ref, english) {
+    if (!CAN_MANAGE) return null;
+    const missing = missingPictureLangs(kind, ref, english);
+    if (!missing.length) return null;
+    const names = missing.map(code => {
+        try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch { return code; }
+    });
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tr-flag';
+    btn.title = 'No picture translation in ' + names.join(', ') + ' — open Translations';
+    btn.setAttribute('aria-label', btn.title);
+    btn.appendChild(svgIcon('language', 14));
+    btn.addEventListener('click', () => document.querySelector('.tab-btn[data-tab="translations"]')?.click());
+    return btn;
 }
 
 // An image context: every string the two canvas renderers draw goes through one.
@@ -1113,6 +1144,8 @@ function renderEventTypes() {
         const name = document.createElement('div');
         name.className = 'event-type-row-name';
         name.textContent = et.icon + ' ' + et.name + ' (' + et.short_name + ')';
+        const etFlag = pictureTranslationFlag('event_type', String(et.id), et.name);
+        if (etFlag) name.appendChild(etFlag);
         info.appendChild(name);
 
         const meta = document.createElement('div');
@@ -1335,6 +1368,8 @@ function renderServerEvents() {
         const name = document.createElement('div');
         name.className = 'server-event-row-name';
         name.textContent = evt.icon + ' ' + evt.name + ' (' + evt.short_name + ')';
+        const seFlag = pictureTranslationFlag('server_event', String(evt.id), evt.name);
+        if (seFlag) name.appendChild(seFlag);
         info.appendChild(name);
 
         const meta = document.createElement('div');

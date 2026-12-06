@@ -764,3 +764,18 @@ span.flatpickr-weekday {
     font-size: 0.85rem;
     color: var(--color-text-mid);
 }
+
+/* A name the pictures would draw in English in some language (managers only). */
+.tr-flag {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 6px;
+    padding: 1px 4px;
+    border: 0;
+    border-radius: 4px;
+    background: var(--color-warning-bg);
+    color: var(--color-warning);
+    cursor: pointer;
+    vertical-align: middle;
+}
+.tr-flag:hover { filter: brightness(0.95); }
