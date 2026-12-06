@@ -9,6 +9,7 @@ let userFilterChoices = null;
 const ENTITY_LABELS = {
     starred_server:   'starred-mission server',
     starred_servers:  'starred-mission servers',
+    schedule_translation: 'schedule image translation',
     member:           'member',
     alias:            'alias',
     user:             'user',

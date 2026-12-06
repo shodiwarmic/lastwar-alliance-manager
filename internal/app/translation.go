@@ -158,86 +158,155 @@ func monthlyCharsUsed() (int, error) {
 var ErrTranslationBudget = fmt.Errorf("monthly translation character budget exhausted")
 
 // Translate resolves one piece of text into `target`, consulting the cache
-// first and going upstream only on a miss. It is the single dispatch point for
-// every backend -- handlers must not re-implement the switch.
+// first and going upstream only on a miss. It is TranslateBatch with one text --
+// there is one dispatch point for every backend, and handlers must not
+// re-implement the switch.
+func Translate(ctx context.Context, text, target string) (TranslationResult, error) {
+	results, err := TranslateBatch(ctx, []string{text}, "", target)
+	if err != nil {
+		return TranslationResult{}, err
+	}
+	return results[0], nil
+}
+
+// TranslateBatch resolves several texts into `target` with at most ONE upstream
+// call, carrying only the cache misses (deduplicated). Results come back in input
+// order. `source` is optional: empty lets the backend detect it, which is right
+// for member prose; the schedule images pass "en" for their own labels and names,
+// where a short string ("CAMP", "Doomsday") is too little for detection.
+//
+// The budget is checked once, on the summed length of the misses, and a batch
+// that would cross the cap is refused whole -- a half-translated list is harder to
+// reason about than a refusal, and the caller can retry a smaller one.
 //
 // Shaped read -> fetch -> write throughout: every DB read completes before the
-// network call, and the write happens after it. Holding a cursor across the
-// wire would wait forever for the one connection the app has.
-func Translate(ctx context.Context, text, target string) (TranslationResult, error) {
-	textHash := hashSourceText(text)
+// network call, and the writes happen after it. Holding a cursor across the wire
+// would wait forever for the one connection the app has.
+func TranslateBatch(ctx context.Context, texts []string, source, target string) ([]TranslationResult, error) {
+	results := make([]TranslationResult, len(texts))
 
 	// --- read ---
-	if cached, ok := lookupTranslationCache(textHash, target); ok {
-		return cached, nil
+	type miss struct {
+		text, hash string
+		at         []int
+	}
+	var misses []*miss
+	byHash := map[string]*miss{}
+	for i, text := range texts {
+		h := hashSourceText(text)
+		if cached, ok := lookupTranslationCache(h, target); ok {
+			results[i] = cached
+			continue
+		}
+		if m, ok := byHash[h]; ok {
+			m.at = append(m.at, i)
+			continue
+		}
+		m := &miss{text: strings.TrimSpace(text), hash: h, at: []int{i}}
+		byHash[h] = m
+		misses = append(misses, m)
+	}
+	if len(misses) == 0 {
+		return results, nil
 	}
 
 	mode, charCap, err := LoadTranslationConfig()
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("load translation config: %w", err)
+		return nil, fmt.Errorf("load translation config: %w", err)
 	}
 	if !isServerTranslationMode(mode) {
-		return TranslationResult{}, fmt.Errorf("no server translation backend configured")
+		return nil, fmt.Errorf("no server translation backend configured")
 	}
 
-	charCount := utf8.RuneCountInString(text)
+	counts := make([]int, len(misses))
+	total := 0
+	for i, m := range misses {
+		counts[i] = utf8.RuneCountInString(m.text)
+		total += counts[i]
+	}
 	if charCap > 0 {
 		used, err := monthlyCharsUsed()
 		if err != nil {
-			return TranslationResult{}, fmt.Errorf("budget check: %w", err)
+			return nil, fmt.Errorf("budget check: %w", err)
 		}
-		if used+charCount > charCap {
-			return TranslationResult{}, ErrTranslationBudget
-		}
-	}
-
-	var creds []byte
-	if mode == TranslationCloud {
-		// Read the credential before the network call, not during it.
-		creds, err = getDecryptedGCPKey()
-		if err != nil {
-			return TranslationResult{}, err
+		if used+total > charCap {
+			return nil, ErrTranslationBudget
 		}
 	}
 
-	// --- fetch (no DB handle held) ---
-	var result TranslationResult
-	switch mode {
-	case TranslationCloud:
-		result, err = translateViaCloud(ctx, creds, text, target)
-	case TranslationLocal:
-		// The LibreTranslate sidecar is a separate pass; the mode is accepted by
-		// the schema so the setting can exist, but nothing serves it yet.
-		return TranslationResult{}, fmt.Errorf("local translation backend is not implemented yet")
+	// --- fetch (no DB handle held across the call) ---
+	missTexts := make([]string, len(misses))
+	for i, m := range misses {
+		missTexts[i] = m.text
 	}
+	fetched, err := translateUpstream(ctx, mode, missTexts, source, target)
 	if err != nil {
-		return TranslationResult{}, err
+		return nil, err
+	}
+	if len(fetched) != len(misses) {
+		return nil, fmt.Errorf("translation backend returned %d results for %d texts", len(fetched), len(misses))
 	}
 
 	// --- write ---
-	// A same-language answer stores an EMPTY translated_text: writing the
-	// original back would put a second copy of member prose in a cache table
-	// that deliberately holds only a hash of it.
-	stored := result.TranslatedText
-	if result.AlreadyTarget {
-		stored = ""
+	for i, m := range misses {
+		r := fetched[i]
+		// A same-language answer stores an EMPTY translated_text: writing the
+		// original back would put a second copy of member prose in a cache table
+		// that deliberately holds only a hash of it.
+		stored := r.TranslatedText
+		if r.AlreadyTarget {
+			stored = ""
+		}
+		storeTranslation(m.hash, target, r.SourceLang, stored, counts[i])
+		for _, at := range m.at {
+			results[at] = r
+		}
 	}
-	storeTranslation(textHash, target, result.SourceLang, stored, charCount)
-
-	return result, nil
+	return results, nil
 }
 
-// translateViaCloud calls Google Cloud Translation v3.
+// translateUpstream is the network half of TranslateBatch: one call for all the
+// misses. A variable so tests can stand in for the backend; nothing else
+// reassigns it.
+var translateUpstream = upstreamTranslate
+
+func upstreamTranslate(ctx context.Context, mode TranslationBackendMode, texts []string, source, target string) ([]TranslationResult, error) {
+	// Nothing to do when the caller states the text is already in the target
+	// language -- and nothing to spend.
+	if source != "" && strings.EqualFold(baseLangTag(source), baseLangTag(target)) && !strings.Contains(target, "-") {
+		out := make([]TranslationResult, len(texts))
+		for i, t := range texts {
+			out[i] = TranslationResult{TranslatedText: t, SourceLang: target, AlreadyTarget: true}
+		}
+		return out, nil
+	}
+	switch mode {
+	case TranslationCloud:
+		// A short read, before the network call rather than during it.
+		creds, err := getDecryptedGCPKey()
+		if err != nil {
+			return nil, err
+		}
+		return translateViaCloud(ctx, creds, texts, source, target)
+	case TranslationLocal:
+		// The LibreTranslate sidecar is a separate pass; the mode is accepted by
+		// the schema so the setting can exist, but nothing serves it yet.
+		return nil, fmt.Errorf("local translation backend is not implemented yet")
+	}
+	return nil, fmt.Errorf("no server translation backend configured")
+}
+
+// translateViaCloud calls Google Cloud Translation v3, one request for every text.
 //
 // It reuses the SAME service-account credential already uploaded for Cloud
 // Vision (credentials.service_name = 'gcp_vision'), exactly as the GCS archival
 // path does -- there is no second key to manage. The operator's only setup is
 // enabling the Translation API and granting roles/cloudtranslate.user on the
 // project they already have.
-func translateViaCloud(ctx context.Context, creds []byte, text, target string) (TranslationResult, error) {
+func translateViaCloud(ctx context.Context, creds []byte, texts []string, source, target string) ([]TranslationResult, error) {
 	projectID, err := gcpProjectIDFromKey(creds)
 	if err != nil {
-		return TranslationResult{}, err
+		return nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, translationTimeout)
@@ -245,34 +314,41 @@ func translateViaCloud(ctx context.Context, creds []byte, text, target string) (
 
 	svc, err := translate.NewService(ctx, option.WithCredentialsJSON(creds))
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("translation client: %w", err)
+		return nil, fmt.Errorf("translation client: %w", err)
 	}
 
 	parent := fmt.Sprintf("projects/%s/locations/global", projectID)
 	resp, err := svc.Projects.TranslateText(parent, &translate.TranslateTextRequest{
-		Contents:           []string{text},
+		Contents:           texts,
 		TargetLanguageCode: target,
+		// Empty lets the service detect the source, which is what keeps member
+		// prose free of any client-side language detection -- the whole reason
+		// this tier works on mobile. Set only for the app's own English strings.
+		SourceLanguageCode: source,
 		// The v3 default is "text/html", which would escape and mangle the
 		// ampersands and angle brackets that turn up in ordinary prose.
 		MimeType: "text/plain",
-		// SourceLanguageCode is deliberately omitted: letting the service detect
-		// the source is what keeps this tier free of any client-side language
-		// detection, which is the whole reason it works on mobile.
 	}).Context(ctx).Do()
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("cloud translation request: %w", err)
+		return nil, fmt.Errorf("cloud translation request: %w", err)
 	}
-	if len(resp.Translations) == 0 {
-		return TranslationResult{}, fmt.Errorf("cloud translation returned no result")
+	if len(resp.Translations) != len(texts) {
+		return nil, fmt.Errorf("cloud translation returned %d results for %d texts", len(resp.Translations), len(texts))
 	}
 
-	t := resp.Translations[0]
-	source := strings.ToLower(baseLangTag(t.DetectedLanguageCode))
-	return TranslationResult{
-		TranslatedText: t.TranslatedText,
-		SourceLang:     source,
-		AlreadyTarget:  source == strings.ToLower(baseLangTag(target)),
-	}, nil
+	out := make([]TranslationResult, len(texts))
+	for i, t := range resp.Translations {
+		src := strings.ToLower(baseLangTag(t.DetectedLanguageCode))
+		if source != "" {
+			src = strings.ToLower(baseLangTag(source))
+		}
+		out[i] = TranslationResult{
+			TranslatedText: t.TranslatedText,
+			SourceLang:     src,
+			AlreadyTarget:  src == strings.ToLower(baseLangTag(target)) && !strings.Contains(target, "-"),
+		}
+	}
+	return out, nil
 }
 
 // gcpProjectIDFromKey pulls project_id out of the service-account JSON. The v3
@@ -299,4 +375,23 @@ func baseLangTag(tag string) string {
 		return tag[:i]
 	}
 	return tag
+}
+
+// canonicalLangTag is the language a translation is keyed and requested in: the
+// base subtag, lower case ("pt-BR" -> "pt"), EXCEPT Chinese, whose two scripts
+// are different written languages and must not share a cache row or a store
+// entry. "zh", "zh-CN", "zh-Hans" and "zh-SG" are Simplified ("zh-CN"); "zh-TW",
+// "zh-HK", "zh-MO" and "zh-Hant" are Traditional ("zh-TW"). The single-note
+// endpoint keeps reducing to the base tag, as it always has.
+func canonicalLangTag(tag string) string {
+	tag = strings.TrimSpace(strings.ReplaceAll(tag, "_", "-"))
+	base := strings.ToLower(baseLangTag(tag))
+	if base != "zh" {
+		return base
+	}
+	switch rest := strings.ToLower(strings.TrimPrefix(strings.ToLower(tag), "zh")); rest {
+	case "-tw", "-hk", "-mo", "-hant", "-hant-tw", "-hant-hk":
+		return "zh-TW"
+	}
+	return "zh-CN"
 }

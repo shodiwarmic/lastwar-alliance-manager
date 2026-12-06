@@ -168,6 +168,109 @@ func translateText(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result)
 }
 
+// Batch limits. A first fill of the schedule images is about 80 short strings per
+// language, so one call covers it; the character bound is the single endpoint's,
+// applied to the whole batch, so a batch cannot spend more per call than one
+// note could.
+const (
+	maxBatchTexts = 128
+)
+
+type translateBatchRequest struct {
+	Texts  []string `json:"texts"`
+	Target string   `json:"target"`
+	// Source is optional: empty asks the backend to detect it (member prose).
+	// The schedule images send "en" for the app's own labels and names.
+	Source string `json:"source"`
+}
+
+// translateBatch resolves many strings in one request: one rate-limit token, one
+// budget check, at most one upstream call. It exists because the per-user limit
+// (translateRateMax a minute, one string a call) would turn a first fill of the
+// schedule images' strings into a quarter of an hour of waiting -- and raising
+// the limit would undo what it is there for.
+//
+// Open to any signed-in user, like translateText: a viewer downloading a Day
+// Card needs its notes translated. An all-hit batch costs nothing and is answered
+// without a backend and without a token, exactly like tier 1 of the single call.
+func translateBatch(w http.ResponseWriter, r *http.Request) {
+	user := getAuthUser(r)
+	if user == nil {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	var req translateBatchRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	if len(req.Texts) == 0 || len(req.Texts) > maxBatchTexts {
+		http.Error(w, "Send between 1 and 128 texts", http.StatusBadRequest)
+		return
+	}
+	total := 0
+	for i, t := range req.Texts {
+		req.Texts[i] = strings.TrimSpace(t)
+		if req.Texts[i] == "" {
+			http.Error(w, "Nothing to translate", http.StatusBadRequest)
+			return
+		}
+		total += utf8.RuneCountInString(req.Texts[i])
+	}
+	if total > maxTranslationChars {
+		http.Error(w, "Text is too long to translate", http.StatusBadRequest)
+		return
+	}
+	if !validLangTag(req.Target) || (req.Source != "" && !validLangTag(req.Source)) {
+		http.Error(w, "Invalid language", http.StatusBadRequest)
+		return
+	}
+	target := canonicalLangTag(req.Target)
+	source := ""
+	if req.Source != "" {
+		source = canonicalLangTag(req.Source)
+	}
+
+	// Tier 1 for the whole batch: if every text is cached, answer now.
+	allCached := true
+	for _, t := range req.Texts {
+		if _, ok := lookupTranslationCache(hashSourceText(t), target); !ok {
+			allCached = false
+			break
+		}
+	}
+
+	if !allCached {
+		mode, _, err := LoadTranslationConfig()
+		if err != nil {
+			slog.Error("translate batch: load config failed", "error", err)
+			http.Error(w, "Database error", http.StatusInternalServerError)
+			return
+		}
+		if !isServerTranslationMode(mode) {
+			http.Error(w, "Server-side translation is not enabled", http.StatusConflict)
+			return
+		}
+		if !allowTranslate(user.ID) {
+			http.Error(w, "Too many translation requests — please wait a moment", http.StatusTooManyRequests)
+			return
+		}
+	}
+
+	results, err := TranslateBatch(r.Context(), req.Texts, source, target)
+	if err != nil {
+		if errors.Is(err, ErrTranslationBudget) {
+			http.Error(w, "This month's translation budget has been reached", http.StatusTooManyRequests)
+			return
+		}
+		slog.Error("translate batch failed", "target", target, "count", len(req.Texts), "error", err)
+		http.Error(w, "Translation unavailable", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]any{"target": target, "results": results})
+}
+
 // updateTranslationSettings persists the translation backend mode and the
 // monthly character cap. Written ONLY here — deliberately kept out of the mass
 // updateSettings UPDATE, exactly like the OCR archival columns, so a general

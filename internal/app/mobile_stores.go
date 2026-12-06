@@ -227,6 +227,8 @@ var mobileExcludedTables = map[string]string{
 	"season_participation_event_entries": "officer judgement: a member's result in a week's event",
 	"schedule_events":                    "the plan, not an observation (a participation board's occurrence is created through its own route)",
 	"schedule_event_types":               "configuration: the schedule",
+	"schedule_image_languages":           "configuration: the schedule",
+	"schedule_translations":              "configuration: the schedule",
 	"server_events":                      "the plan, not an observation",
 	"eligibility_rules":                  "configuration",
 	"allies":                             "officer judgement: diplomacy",
